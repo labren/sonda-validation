@@ -1,17 +1,20 @@
 """
 Tests for SolarimetricValidator.
 
-Describes the NEW desired behaviour:
-  - DQC digit order is REVERSED: position 1 = Alg3, pos 2 = Alg2, pos 3 = Alg1
-  - Only flag=2 cascades forward: if pos N = 2, pos N+1 is forced to 2
-  - flag=5 (missing) does NOT cascade
-  - A 4th placeholder digit is always '0'
+DQC digit order: Alg k is the k-th digit from the right
+  (pos 1 = Alg3, pos 2 = Alg2, pos 3 = Alg1).
+  - After the first failing algorithm (2), every later one is written 5
+    (not evaluated), as in the INPE reference files: Alg1=2 → 552,
+    Alg2=2 → 529, Alg3=2 → 299. The '0' placeholder becomes 5 too (par 022 → 552).
+  - flag=5 (missing) does not affect the other algorithms.
 
-DQC width by variable:
-  glo_avg, dir_avg, dif_avg  →  4 digits  (3 algs + placeholder)
-  lw_avg, par_avg, lux_avg   →  3 digits  (2 algs + placeholder)
+DQC width by variable (always 3 chars):
+  glo_avg, dir_avg, dif_avg  →  Alg3 Alg2 Alg1
+  lw_avg                     →  Alg3 Alg2 Alg1  (Alg3 needs tp_sfc, else '0')
+  par_avg, lux_avg           →  '0'  Alg2 Alg1
 """
 import pytest
+from core.sondaValidator import SolarimetricValidator
 from tests.conftest import (
     solar_row, run_solar, dqc,
     MU0, SA, MU0_12, MU0_02,
@@ -47,23 +50,24 @@ class TestGloAvg:
 
     def test_pos1_fails_consistency(self, con):
         # Sum=100 (> 50 so not missing), |600/100 − 1| = 5.0 > 0.10 → Alg3=2
-        # cascade → pos2=2, pos3=2
+        # Alg3 is the last algorithm, so Alg2/Alg1 keep their own result
         row = solar_row(glo_avg=600.0, glo_std=30.0, Sum=100.0)
         df = run_solar(con, [row])
-        assert dqc(df, "glo_avg_dqc") == "222"
+        assert dqc(df, "glo_avg_dqc") == "299"
 
     def test_pos2_fails_rare_range(self, con):
         # glo > Alg2 limit but < Alg1 limit; Sum=glo so consistency passes
+        # Alg2=2 → Alg3 not evaluated → 529
         glo = round(GLO_ALG2_UPPER + 20.0, 1)   # ≈ 1320
         row = solar_row(glo_avg=glo, glo_std=30.0, Sum=glo)
         df = run_solar(con, [row])
-        assert dqc(df, "glo_avg_dqc") == "922"
+        assert dqc(df, "glo_avg_dqc") == "529"
 
     def test_pos3_fails_std_zero(self, con):
-        # std=0 triggers only Alg1; value and consistency are fine
+        # std=0 triggers Alg1; Alg2 and Alg3 not evaluated → 552
         row = solar_row(glo_avg=600.0, glo_std=0.0, Sum=600.0)
         df = run_solar(con, [row])
-        assert dqc(df, "glo_avg_dqc") == "992"
+        assert dqc(df, "glo_avg_dqc") == "552"
 
     def test_no_cascade_from_5(self, con):
         # Sum ≤ 50 → Alg3 returns 5 (missing context), NOT 2
@@ -101,7 +105,7 @@ class TestDirAvg:
 
     def _closure_glo(self, dir_v, dif_v=200.0):
         """glo satisfying the dir Alg3 closure  GHI = DHI + DNI·cos(z):
-        glo = dif + dir·mu0  (so |glo − dir·mu0 − dif| / glo = 0 ≤ 0.10).
+        glo = dif + dir·mu0  (so |glo − dif − dir·mu0| = 0 ≤ 50 W/m²).
         dif_v defaults to the solar_row default (200.0)."""
         return dif_v + dir_v * MU0
 
@@ -118,10 +122,10 @@ class TestDirAvg:
         assert dqc(df, "dir_avg_dqc") == "555"
 
     def test_pos1_fails_consistency(self, con):
-        # glo - dir = 1000 - 500 = 500 > dir*mu0 + 50 = 450 → Alg3=2 → cascade
+        # |glo − dif − dir·mu0| = |1000 − 200 − 400| = 400 > 50 W/m² → Alg3=2
         row = solar_row(dir_avg=500.0, dir_std=20.0, glo_avg=1000.0, Sum=1000.0)
         df = run_solar(con, [row])
-        assert dqc(df, "dir_avg_dqc") == "222"
+        assert dqc(df, "dir_avg_dqc") == "299"
 
     def test_pos2_fails_rare_range(self, con):
         # dir > Alg2 limit but < Sa; set glo so the closure (Alg3) passes
@@ -129,14 +133,25 @@ class TestDirAvg:
         glo_v = self._closure_glo(dir_v)           # ≈ 1200.3
         row = solar_row(dir_avg=dir_v, dir_std=20.0, glo_avg=glo_v, Sum=glo_v)
         df = run_solar(con, [row])
-        assert dqc(df, "dir_avg_dqc") == "922"
+        assert dqc(df, "dir_avg_dqc") == "529"
 
     def test_pos3_fails_std_zero(self, con):
         dir_v = 500.0
         glo_v = self._closure_glo(dir_v)
         row = solar_row(dir_avg=dir_v, dir_std=0.0, glo_avg=glo_v, Sum=glo_v)
         df = run_solar(con, [row])
-        assert dqc(df, "dir_avg_dqc") == "992"
+        assert dqc(df, "dir_avg_dqc") == "552"
+
+    def test_alg1_floor_is_minus_4(self, con):
+        # Between -4 and -2 only Alg2 ("extremely rare", min -2) fails; Alg1 min is -4
+        row = solar_row(dir_avg=-3.0, dir_std=0.1, glo_avg=200.0, Sum=200.0)
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "529"
+
+    def test_alg1_fails_below_minus_4(self, con):
+        row = solar_row(dir_avg=-4.5, dir_std=0.1, glo_avg=200.0, Sum=200.0)
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "552"
 
     def test_negative_dir_passes_consistency(self, con):
         # dir_avg=-0.5 (instrument noise at dawn/dusk) would spuriously inflate
@@ -171,10 +186,10 @@ class TestDifAvg:
         assert dqc(df, "dif_avg_dqc") == "555"
 
     def test_pos1_fails_diffuse_fraction(self, con):
-        # 700/600 ≈ 1.167 > 1.05 (azs=45 < 75) → Alg3=2 → cascade
+        # 700/600 ≈ 1.167 > 1.05 (azs=45 < 75) → Alg3=2 (Alg3 is the last algorithm)
         row = solar_row(dif_avg=700.0, dif_std=10.0, glo_avg=600.0, Sum=600.0)
         df = run_solar(con, [row])
-        assert dqc(df, "dif_avg_dqc") == "222"
+        assert dqc(df, "dif_avg_dqc") == "299"
 
     def test_pos2_fails_rare_range(self, con):
         # dif > Alg2 limit; dif/glo ≤ 1.05 so pos1 passes
@@ -182,12 +197,12 @@ class TestDifAvg:
         glo_v = 900.0                               # 820/900 ≈ 0.91
         row = solar_row(dif_avg=dif_v, dif_std=10.0, glo_avg=glo_v, Sum=glo_v)
         df = run_solar(con, [row])
-        assert dqc(df, "dif_avg_dqc") == "922"
+        assert dqc(df, "dif_avg_dqc") == "529"
 
     def test_pos3_fails_std_zero(self, con):
         row = solar_row(dif_avg=200.0, dif_std=0.0, glo_avg=600.0, Sum=600.0)
         df = run_solar(con, [row])
-        assert dqc(df, "dif_avg_dqc") == "992"
+        assert dqc(df, "dif_avg_dqc") == "552"
 
     def test_no_cascade_from_5_glo_too_low(self, con):
         # glo_avg ≤ 50 → Alg3 returns 5 (insufficient context, not failure)
@@ -222,16 +237,17 @@ class TestLwAvg:
         assert dqc(df, "lw_avg_dqc") == "555"
 
     def test_pos1_fails_stricter_range(self, con):
-        # 55 < 60 → Alg2=2 → cascade Alg1=2; Alg3=9 (tp passing)
+        # 55 < 60 → Alg2=2; Alg1=9 (inside 40–700); Alg3=9 (tp passing —
+        # after Alg2=2, Alg3 is not evaluated)
         row = solar_row(lw_avg=55.0, lw_std=5.0)
         df = run_solar(con, [row])
-        assert dqc(df, "lw_avg_dqc") == "922"
+        assert dqc(df, "lw_avg_dqc") == "529"
 
     def test_pos2_fails_std_zero(self, con):
-        # std=0 triggers only Alg1; 350 inside stricter range → Alg2=9; Alg3=9
+        # std=0 triggers Alg1 → carries over to Alg2; Alg3 stays 9 (temp-only)
         row = solar_row(lw_avg=350.0, lw_std=0.0)
         df = run_solar(con, [row])
-        assert dqc(df, "lw_avg_dqc") == "992"
+        assert dqc(df, "lw_avg_dqc") == "552"
 
     def test_alg3_returns_5_when_temp_fails(self, con):
         # tp_sfc < tp_min triggers tp_r1=2 → lw Alg3=5 (S-B reference unreliable)
@@ -271,17 +287,17 @@ class TestParAvg:
         assert dqc(df, "par_avg_dqc") == "055"
 
     def test_pos1_fails_rare_range(self, con):
-        # par > Alg2 limit → pos1=2 → cascade pos2=2
+        # par > Alg2 limit but < Alg1 limit → Alg2=2, Alg1=9
         par_v = round(PAR_ALG2_UPPER + 20.0, 1)
         row = solar_row(par_avg=par_v, par_std=50.0)
         df = run_solar(con, [row])
-        assert dqc(df, "par_avg_dqc") == "022"
+        assert dqc(df, "par_avg_dqc") == "529"
 
     def test_pos2_fails_std_zero(self, con):
-        # std=0 triggers only Alg1; value inside Alg2 range → pos1=9
+        # std=0 triggers Alg1 → carries over to Alg2
         row = solar_row(par_avg=1000.0, par_std=0.0)
         df = run_solar(con, [row])
-        assert dqc(df, "par_avg_dqc") == "092"
+        assert dqc(df, "par_avg_dqc") == "552"
 
 
 # ===========================================================================
@@ -308,12 +324,12 @@ class TestLuxAvg:
         lux_v = round(LUX_ALG2_UPPER + 5.0, 1)
         row = solar_row(lux_avg=lux_v, lux_std=4.0)
         df = run_solar(con, [row])
-        assert dqc(df, "lux_avg_dqc") == "022"
+        assert dqc(df, "lux_avg_dqc") == "529"
 
     def test_pos2_fails_std_zero(self, con):
         row = solar_row(lux_avg=80.0, lux_std=0.0)
         df = run_solar(con, [row])
-        assert dqc(df, "lux_avg_dqc") == "092"
+        assert dqc(df, "lux_avg_dqc") == "552"
 
 
 # ===========================================================================
@@ -366,3 +382,203 @@ class TestSolarStructure:
                 for val in df[col]:
                     assert len(str(val)) == 3, \
                         f"Expected 3 meaningful digits in {col}: got '{val}'"
+
+# ===========================================================================
+# Solar geometry — azs must be the solar ZENITH angle (AZS), not the azimuth.
+# The glo/dif Alg3 horizon gates (azs < 75, 75 <= azs < 93) depend on it.
+# Station: CPA (lat=-22.69, lon=-45.006), near the December solstice.
+# ===========================================================================
+
+class TestSolarGeometry:
+
+    @staticmethod
+    def _azs(ts):
+        import pandas as pd
+        from core.sondaValidator import SolarimetricValidator
+        return SolarimetricValidator.calc_mu0_azs(pd.Timestamp(ts, tz="UTC"), -22.69, -45.006)
+
+    def test_azs_near_zero_at_local_noon(self):
+        # Sun is almost overhead at CPA on Dec 21 ~15 UTC; a compass azimuth
+        # here was ~210° before the fix, which disabled both Alg3 gates.
+        mu0, azs = self._azs("2018-12-21 15:00")
+        assert azs < 5
+        assert mu0 == pytest.approx(1.0, abs=0.01)
+
+    def test_azs_consistent_with_mu0_in_daytime(self):
+        import math
+        mu0, azs = self._azs("2018-12-21 09:00")
+        assert 75 <= azs < 93                      # near-horizon gate
+        assert math.cos(math.radians(azs)) == pytest.approx(mu0, abs=1e-9)
+
+    def test_azs_above_90_at_night(self):
+        mu0, azs = self._azs("2018-12-21 03:00")
+        assert azs > 93
+        assert mu0 == 0.0
+
+
+# ===========================================================================
+# dir_avg Alg3 — closure test as in the INPE/SONDA documentation:
+#   Direta × mu0 − 50 ≤ direta horizontal (Global − Difusa) ≤ Direta × mu0 + 50
+# Rule order in the SQL:
+#   dir or glo NULL                      → 5
+#   glo < -2 OR dif < -2                 → 5  (not evaluable, even if dir ≤ 0)
+#   dir ≤ 0                              → 9
+#   glo < 50                             → 9  (night / low light)
+#   dif NULL                             → 5
+#   |glo − dif − dir·mu0| > 50 W/m²      → 2  (absolute, at any irradiance)
+#   otherwise                            → 9
+#
+# All rows keep dir Alg1/Alg2 passing: −2 ≤ dir ≤ DIR_ALG2_UPPER (≈1245.4) < Sa,
+# dir_std ≠ 0. With MU0 = 0.80, dir = 500 → dir·mu0 = 400.
+# ===========================================================================
+
+class TestDirAlg3Closure:
+
+    @staticmethod
+    def _row(glo, dir_v, dif, **kw):
+        return solar_row(glo_avg=glo, dir_avg=dir_v, dir_std=20.0, dif_avg=dif, **kw)
+
+    @staticmethod
+    def _diff(glo, dir_v, dif, mu0=MU0):
+        """Measured direct horizontal (glo − dif) minus dir·mu0, in W/m²."""
+        return (glo - dif) - dir_v * mu0
+
+    # (a) tolerance is absolute: ±50 W/m², not a fraction of glo
+    def test_low_glo_error_above_50_fails(self, con):
+        # glo − dif = 300 − 200 = 100 vs dir·mu0 = 400 → diff −300 → 2 (no glo > 600 gate)
+        assert self._diff(300.0, 500.0, 200.0) == pytest.approx(-300.0)
+        df = run_solar(con, [self._row(300.0, 500.0, 200.0)])
+        assert dqc(df, "dir_avg_dqc") == "299"
+
+    def test_high_glo_small_relative_error_above_50_fails(self, con):
+        # glo = 1200: diff = 1200 − 740 − 400 = 60 → 5 % of glo, but 60 > 50 → 2
+        assert self._diff(1200.0, 500.0, 740.0) == pytest.approx(60.0)
+        df = run_solar(con, [self._row(1200.0, 500.0, 740.0)])
+        assert dqc(df, "dir_avg_dqc") == "299"
+
+    def test_high_glo_large_relative_error_within_50_passes(self, con):
+        # glo = 600: diff = 600 − 160 − 400 = 40 → 6.7 % of glo, but 40 ≤ 50 → 9
+        assert self._diff(600.0, 500.0, 160.0) == pytest.approx(40.0)
+        df = run_solar(con, [self._row(600.0, 500.0, 160.0)])
+        assert dqc(df, "dir_avg_dqc") == "999"
+
+    # (b) both sides of the interval
+    def test_glo_below_component_sum_fails(self, con):
+        # glo − dif = 700 − 356 = 344 < 400 − 50 → diff −56 → 2
+        assert self._diff(700.0, 500.0, 356.0) == pytest.approx(-56.0)
+        df = run_solar(con, [self._row(700.0, 500.0, 356.0)])
+        assert dqc(df, "dir_avg_dqc") == "299"
+
+    # (c) the interval is closed: |diff| = 50 passes
+    def test_threshold_boundary(self, con):
+        # glo = 1000, dir·mu0 = 400:
+        #   dif = 550 → diff +50 → 9 ; dif = 650 → diff −50 → 9
+        #   dif = 549 → diff +51 → 2 ; dif = 651 → diff −51 → 2
+        df = run_solar(con, [self._row(1000.0, 500.0, 550.0),
+                             self._row(1000.0, 500.0, 650.0),
+                             self._row(1000.0, 500.0, 549.0),
+                             self._row(1000.0, 500.0, 651.0)])
+        assert dqc(df, "dir_avg_dqc", row=0) == "999"
+        assert dqc(df, "dir_avg_dqc", row=1) == "999"
+        assert dqc(df, "dir_avg_dqc", row=2) == "299"
+        assert dqc(df, "dir_avg_dqc", row=3) == "299"
+
+    # (d) night / low light: glo < 50 and dir > 0 → 9 (old rule wrote 5)
+    def test_night_low_glo_positive_dir_passes(self, con):
+        # mu0 = 0 (sun below horizon): Alg2 limit = Sa·0.95·0 + 10 = 10, dir = 5 passes.
+        # glo = 0 < 50 → 9.
+        row = self._row(0.0, 5.0, 0.0, mu0=0.0, azs=120.0)
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "999"
+
+    def test_low_glo_guard_boundary_at_50(self, con):
+        # dir·mu0 = 400, dif = 10 → diff = (glo − 10) − 400 ≈ −360, far outside ±50.
+        #   glo = 49.9 < 50 → guard → 9 ; glo = 50 is not < 50 → closure evaluated → 2
+        df = run_solar(con, [self._row(49.9, 500.0, 10.0),
+                             self._row(50.0, 500.0, 10.0)])
+        assert dqc(df, "dir_avg_dqc", row=0) == "999"
+        assert dqc(df, "dir_avg_dqc", row=1) == "299"
+
+    # (e) glo < -2 or dif < -2 → 5, even when dir ≤ 0
+    @pytest.mark.parametrize("glo, dir_v, dif", [
+        (-3.0, 0.0, 0.0),     # glo below floor, dir = 0
+        (-3.0, -1.0, 0.0),    # glo below floor, dir < 0 (still ≥ −2 so Alg1/2 pass)
+        (-3.0, 5.0, 0.0),     # glo below floor, dir > 0
+        (100.0, 0.0, -3.0),   # dif below floor, dir = 0
+        (700.0, 500.0, -3.0), # dif below floor by day
+    ])
+    def test_negative_floor_not_evaluable(self, con, glo, dir_v, dif):
+        row = self._row(glo, dir_v, dif, mu0=0.0 if glo < 0 else MU0)
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "599"
+
+    def test_floor_is_strict_at_minus_2(self, con):
+        # glo = −2 and dif = −2 are not < −2; dir = 0 → 9
+        df = run_solar(con, [self._row(-2.0, 0.0, -2.0, mu0=0.0)])
+        assert dqc(df, "dir_avg_dqc") == "999"
+
+    # (f) dir ≤ 0 by day → 9, closure not evaluated
+    @pytest.mark.parametrize("dir_v", [0.0, -1.5])
+    def test_non_positive_dir_by_day_passes(self, con, dir_v):
+        # glo = 700, dif = 200: closure error |700 − 0 − 200|/700 ≈ 0.71 would be 2
+        df = run_solar(con, [self._row(700.0, dir_v, 200.0)])
+        assert dqc(df, "dir_avg_dqc") == "999"
+
+    # Missing inputs
+    def test_dif_null_by_day_not_evaluable(self, con):
+        df = run_solar(con, [self._row(700.0, 500.0, None, dif_std=None)])
+        assert dqc(df, "dir_avg_dqc") == "599"
+
+    def test_glo_null_not_evaluable(self, con):
+        df = run_solar(con, [self._row(None, 500.0, 200.0, glo_std=None)])
+        assert dqc(df, "dir_avg_dqc") == "599"
+
+    @pytest.mark.parametrize("glo, dir_v", [(0.0, 5.0), (30.0, 0.0)])
+    def test_dif_null_in_low_light_passes(self, con, glo, dir_v):
+        # Missing dif at night / with dir ≤ 0 → 9: there is no diffuse at night,
+        # so the closure has nothing to check (by day a missing dif gives 5)
+        row = self._row(glo, dir_v, None, dif_std=None, mu0=0.0, azs=120.0)
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "999"
+
+    # Interaction with dqc_code: an earlier failure hides the closure failure
+    def test_alg1_fail_hides_closure_failure(self, con):
+        # dir_std = 0 → Alg1 = 2; closure error 0.08 at glo 700 would be 2 → "552"
+        row = self._row(700.0, 500.0, 244.0)
+        row["dir_std"] = 0.0
+        df = run_solar(con, [row])
+        assert dqc(df, "dir_avg_dqc") == "552"
+
+    def test_alg2_fail_hides_closure_failure(self, con):
+        # dir = 1250 > DIR_ALG2_UPPER ≈ 1245.4 but < Sa → Alg2 = 2;
+        # dir·mu0 = 1000, glo = 1300, dif = 100: |1300 − 1000 − 100|/1300 ≈ 0.154 → "529"
+        assert 1250.0 > DIR_ALG2_UPPER
+        df = run_solar(con, [self._row(1300.0, 1250.0, 100.0)])
+        assert dqc(df, "dir_avg_dqc") == "529"
+
+
+# ===========================================================================
+# Sa = S0/UA² — Earth-Sun distance from the day of year (report.md, R7)
+# ===========================================================================
+
+class TestSaEarthSunDistance:
+
+    def _sa(self, con, when, **kw):
+        con.execute("CREATE OR REPLACE TABLE t AS SELECT ?::TIMESTAMP AS timestamp, "
+                    "200.0 AS dif_avg, 500.0 AS dir_avg, 0.8 AS mu0", [when])
+        SolarimetricValidator.add_sa_sum(con, table_name="t", **kw)
+        return con.execute("SELECT Sa FROM t").fetchone()[0]
+
+    def test_perihelion_january(self, con):
+        # UA ≈ 0.9833 → Sa = 1367 / 0.9833² ≈ 1413.9
+        assert self._sa(con, "2018-01-04 12:00") == pytest.approx(1367 / 0.98328 ** 2, rel=1e-4)
+
+    def test_aphelion_july(self, con):
+        assert self._sa(con, "2018-07-04 12:00") == pytest.approx(1367 / 1.01672 ** 2, rel=1e-3)
+
+    def test_december_close_to_inpe_value(self, con):
+        # INPE's December limits are reproduced with Sa ≈ 1412 (S0 = 1367)
+        assert 1405 < self._sa(con, "2015-12-15 12:00") < 1416
+
+    def test_explicit_ua_overrides(self, con):
+        assert self._sa(con, "2018-07-04 12:00", UA=1.0) == pytest.approx(1367.0)

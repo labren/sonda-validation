@@ -34,10 +34,15 @@ sys.path.insert(0, PROJECT_DIR)
 
 from core.sondaValidator import SolarimetricValidator, MeteoValidator
 
-INPUT_CSV    = os.path.join(SCRIPT_DIR, "CPA1812ED.csv")
-REF_CSV      = os.path.join(SCRIPT_DIR, "CPA1812ED_DQC.csv")
-STATIONS_CSV = os.path.join(SCRIPT_DIR, "metadata", "INPESONDA_stations.csv")
+STATIONS_CSV = os.path.join(PROJECT_DIR, "data", "metadata", "INPESONDA_stations.csv")
 NORMAIS_CSV  = os.path.join(PROJECT_DIR, "data", "metadata", "INPESONDA_normais_climatology.csv")
+
+
+def csv_paths(station, year, month):
+    """Input + reference csv paths for one station-month (matches fetch_sonda)."""
+    stem = f"{station.upper()}{year % 100:02d}{month:02d}ED"
+    return (os.path.join(SCRIPT_DIR, f"{stem}.csv"),
+            os.path.join(SCRIPT_DIR, f"{stem}_DQC.csv"))
 
 # ── column definitions ────────────────────────────────────────────────────────
 # Raw ED file columns (datetm was removed from the old header)
@@ -87,7 +92,8 @@ def build_timestamp(row):
     return base + timedelta(minutes=int(row["min"]))
 
 
-def prepare_input(df_raw):
+def prepare_input(df_raw, acronym="CPA"):
+    acronym = acronym.upper()
     df = df_raw.rename(columns=ED_RENAME).copy()
 
     # Convert numeric columns from string (dtype=str was used for safe DQC reading)
@@ -98,23 +104,23 @@ def prepare_input(df_raw):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    df["acronym"]   = "CPA"
+    df["acronym"]   = acronym
     df["timestamp"] = df.apply(build_timestamp, axis=1)
 
     # Load station coordinates from metadata
     stations = pd.read_csv(STATIONS_CSV)
-    cpa_station = stations[stations["station"].str.upper() == "CPA"].iloc[0]
-    df["latitude"]  = float(cpa_station["latitude"])
-    df["longitude"] = float(cpa_station["longitude"])
+    station = stations[stations["station"].str.upper() == acronym].iloc[0]
+    df["latitude"]  = float(station["latitude"])
+    df["longitude"] = float(station["longitude"])
 
     # Load climate normals from metadata
     normais = pd.read_csv(NORMAIS_CSV, sep=";")
-    cpa_normais = normais[normais["acronym"].str.upper() == "CPA"].iloc[0]
-    df["tp_min"]    = float(cpa_normais["tp_min"])
-    df["tp_max"]    = float(cpa_normais["tp_max"])
-    df["press_min"] = float(cpa_normais["press_min"])
-    df["press_max"] = float(cpa_normais["press_max"])
-    df["rain_max"]  = float(cpa_normais["rain_max"])
+    station_n = normais[normais["acronym"].str.upper() == acronym].iloc[0]
+    df["tp_min"]    = float(station_n["tp_min"])
+    df["tp_max"]    = float(station_n["tp_max"])
+    df["press_min"] = float(station_n["press_min"])
+    df["press_max"] = float(station_n["press_max"])
+    df["rain_max"]  = float(station_n["rain_max"])
 
     # ED format is 1-minute raw data — no std columns.
     # Set dummy non-null, non-zero values so the validator evaluates the physical
@@ -217,10 +223,25 @@ def compare(df_our, df_ref):
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="Compare validator output vs SONDA DQC reference.")
+    ap.add_argument("--station", default="CPA")
+    ap.add_argument("--year", type=int, default=2018)
+    ap.add_argument("--month", type=int, default=12)
+    args = ap.parse_args()
+
+    input_csv, ref_csv = csv_paths(args.station, args.year, args.month)
+    for path in (input_csv, ref_csv):
+        if not os.path.exists(path):
+            sys.exit(f"missing {os.path.basename(path)} — run fetch_sonda.py first:\n"
+                     f"  python data/DQC/fetch_sonda.py --station {args.station} "
+                     f"--year {args.year} --months {args.month}")
+
+    print(f"{args.station.upper()} {args.year}-{args.month:02d}")
     print("Loading input data...")
-    df_raw   = load_csv(INPUT_CSV, ED_COLS)
-    df_ref   = load_csv(REF_CSV,   DQC_REF_COLS)
-    df_input = prepare_input(df_raw)
+    df_raw   = load_csv(input_csv, ED_COLS)
+    df_ref   = load_csv(ref_csv,   DQC_REF_COLS)
+    df_input = prepare_input(df_raw, args.station)
     print(f"  {len(df_input):,} rows")
 
     print("Running validator...")

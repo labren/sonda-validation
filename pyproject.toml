@@ -14,12 +14,19 @@ dependencies = [
     "pytest>=8.4.2",
     "duck>=0.1",
     "db>=0.1.1",
+    "py7zr>=1.1.3",
+    "requests>=2.34.2",
 ]
 
 [project.scripts]
 sonda-validation = "main:main"
 
 [project.optional-dependencies]
+# data/DQC analysis and deck scripts (analyze_divergences.py, build_antes_depois.py)
+analysis = [
+    "matplotlib>=3.8",
+    "pymupdf>=1.24",
+]
 dev = [
     "pytest>=7.0.0",
     "black>=23.0.0",

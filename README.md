@@ -20,7 +20,8 @@ sonda-validation/
 ├── data/
 │   ├── metadata/
 │   │   ├── INPESONDA_stations.csv # Station coordinates (station, latitude, longitude, altitude)
-│   │   └── INPESONDA_normais.csv  # Climatic normals per station (tp_min/max, press_min/max, rain_max)
+│   │   ├── INPESONDA_normais.csv  # Climatic normals per station (tp_min/max, press_min/max, rain_max)
+│   │   └── INPESONDA_normais_climatology.csv  # Climatology-based bounds used by data/DQC scripts
 │   ├── raw/                       # Input Parquet files (Solarimetrica-001.parquet)
 │   └── output/                    # Validated output CSVs, organized by station/month
 └── validation.ipynb               # EDA and DQC visualization notebook
@@ -88,9 +89,9 @@ Each station is processed independently:
 3. **Join metadata** — creates table `solar_with_meta` by joining:
    - `INPESONDA_stations.csv` → adds `latitude`, `longitude`
    - `INPESONDA_normais.csv` → adds `tp_min`, `tp_max`, `press_min`, `press_max`, `rain_max`
-4. **Solar geometry** — `add_mu0_to_duckdb()`: computes per-row solar cosine zenith angle `mu0` and solar azimuth `azs` using the `astral` library. Processes in adaptive chunks (25K–100K rows) to control memory. Timezone is auto-detected from station coordinates via `timezonefinder`.
+4. **Solar geometry** — `add_mu0_to_duckdb()`: computes per-row `mu0` (cosine of the solar zenith angle) and `azs`, the solar **zenith** angle in degrees (AZS = ângulo do zênite solar; values > 90° mean the sun is below the horizon), using the `astral` library. The glo/dif Alg3 horizon gates (`azs < 75°`, `75° ≤ azs < 93°`) are defined on this zenith angle. Processes in adaptive chunks (25K–100K rows) to control memory. Timezone is auto-detected from station coordinates via `timezonefinder`.
 5. **Extraterrestrial radiation** — `add_sa_sum()`: adds columns:
-   - `Sa = S0 / UA²` where `S0 = 1361 W/m²` (solar constant) and `UA = 1.0` AU
+   - `Sa = S0 / UA²` where `S0 = 1367 W/m²` (solar constant) and `UA` is the Earth–Sun distance in AU for the day of year (`1 − 0.01672·cos(0.9856°·(doy − 4))`), so Sa ≈ 1414 W/m² in January and ≈ 1322 W/m² in July
    - `Sum = dif_avg + dir_avg × mu0` (theoretical global from components)
 6. **Solar validation** — `SolarimetricValidator.run_solar_validation()`: builds a single DuckDB `CREATE TABLE AS SELECT` that computes DQC flags for all present solar columns in one query pass.
 7. **Meteorological validation** — `MeteoValidator.run_all()`: same pattern — single-query validation for all present meteorological columns.
@@ -101,68 +102,74 @@ Each station is processed independently:
 
 ### DQC Flag System
 
-Each validated variable receives a DQC code: a 2- or 3-character string, one digit per algorithm.
+Each validated variable receives a **3-character** DQC code. Algorithm *k* is the *k*-th digit **from the right**: the code reads `Alg3 Alg2 Alg1`.
 
 | Digit value | Meaning |
 |-------------|---------|
-| `9` | Passed validation (good quality) |
-| `2` | Failed validation (suspicious/flagged) |
-| `5` | Missing data or insufficient context for validation |
+| `9` | Passed |
+| `2` | Failed (suspicious) |
+| `5` | Not evaluated: missing data, not enough history in the window, or an earlier algorithm already failed |
+| `0` | Placeholder: the variable has no such algorithm (`par`, `lux`, `press` have 2 algorithms; `rh` has 1) |
 
-Examples: `999` = all three algorithms passed; `295` = algorithm 1 passed, algorithm 2 flagged, algorithm 3 insufficient data; `55` = both algorithms have missing data.
+After the first failing algorithm, every later one is written `5`, placeholders included, as in INPE's reference files. A `5` does not propagate.
+
+Examples: `999` = all passed; `299` = Alg1 and Alg2 passed, Alg3 failed; `529` = Alg2 failed, so Alg3 was not evaluated; `552` = Alg1 failed; `059` = 2-algorithm variable, Alg1 passed, Alg2 not evaluated; `009` = rh passed; `552` for rh = rh failed.
+
+Windows are row-based (one row per `freq_min` interval, 10 min in production, 1 min in the `data/DQC` harness). Temporal tests that need history run only when their window holds at least **70%** valid readings (`MIN_COVERAGE` in `core/sondaValidator.py`); otherwise they write `5`.
 
 ---
 
 ### Solarimetric Variables
 
-Input columns require both `*_avg` and `*_std` (standard deviation within the 10-minute interval). A zero standard deviation (`std = 0`) triggers a flag (`2`) on the first algorithm, indicating a stuck sensor.
+Input columns require both `*_avg` and `*_std` (standard deviation within the interval). A zero standard deviation (`std = 0`) fails Alg1 (stuck sensor). `Sa` and `Sum` come from step 5; `azs` is the solar zenith angle.
 
-#### Global Horizontal Irradiance — `glo_avg` → `glo_avg_dqc` (3 digits)
+#### Global Horizontal Irradiance — `glo_avg` → `glo_avg_dqc`
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `glo_avg < -4` or `> Sa × 1.5 × mu0^1.2 + 100` → 2 | Physically possible limit |
 | 2 | `NULL` → 5; `glo_avg < -2` or `> Sa × 1.2 × mu0^1.2 + 50` → 2 | Extremely rare limit |
-| 3 | `NULL` or `Sum ≤ 50` → 5; `azs < 75°` and `|glo_avg/Sum - 1| > 0.10` → 2; `75° ≤ azs < 93°` and `> 0.15` → 2 | Component consistency (relaxed near horizon) |
+| 3 | `NULL` or `Sum < 50` → 5; `azs < 75°` and `|glo_avg/Sum − 1| > 0.10` → 2; `75° ≤ azs < 93°` and `> 0.15` → 2 | Component consistency |
 
-#### Direct Normal Irradiance — `dir_avg` → `dir_avg_dqc` (3 digits)
+#### Direct Normal Irradiance — `dir_avg` → `dir_avg_dqc`
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `dir_avg < -4` or `> Sa` → 2 | Physically possible limit |
 | 2 | `NULL` → 5; `dir_avg < -2` or `> Sa × 0.95 × mu0^0.2 + 10` → 2 | Extremely rare limit |
-| 3 | `NULL` → 5; `(dir_avg × mu0 - 50) > (glo_avg - dir_avg)` or `(glo_avg - dir_avg) > (dir_avg × mu0 + 50)` → 2 | Diffuse component consistency |
+| 3 | `NULL` dir/glo → 5; `glo` or `dif < -2` → 5; `dir ≤ 0` or `glo < 50` → 9; `NULL dif` → 5; `|glo − dif − dir × mu0| > 50` → 2 | Closure (INPE documented rule); `5` when `dif_avg` is absent |
 
-#### Diffuse Horizontal Irradiance — `dif_avg` → `dif_avg_dqc` (3 digits)
+#### Diffuse Horizontal Irradiance — `dif_avg` → `dif_avg_dqc`
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `dif_avg < -4` or `> Sa × 0.95 × mu0^1.2 + 50` → 2 | Physically possible limit |
 | 2 | `NULL` → 5; `dif_avg < -2` or `> Sa × 0.75 × mu0^1.2 + 30` → 2 | Extremely rare limit |
-| 3 | `NULL` or `glo_avg ≤ 50` → 5; `azs < 75°` and `dif_avg / glo_avg > 1.05` → 2; `75° ≤ azs < 93°` and `> 1.10` → 2 | Diffuse fraction check |
+| 3 | `NULL` or `glo_avg < 50` → 5; `azs < 75°` and `dif_avg / glo_avg > 1.05` → 2; `75° ≤ azs < 93°` and `> 1.10` → 2 | Diffuse fraction |
 
-#### Longwave Radiation — `lw_avg` → `lw_avg_dqc` (2 digits)
+#### Longwave Radiation — `lw_avg` → `lw_avg_dqc`
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `lw_avg < 40` or `> 700` → 2 | Physically possible limit (W/m²) |
 | 2 | `NULL` → 5; `lw_avg < 60` or `> 500` → 2 | Extremely rare limit |
+| 3 | `5` when any temperature algorithm fails (reference unreliable), else 9; never 2. `0` without `tp_sfc` | Temperature consistency |
 
-#### PAR Radiation — `par_avg` → `par_avg_dqc` (2 digits)
+#### PAR Radiation — `par_avg` → `par_avg_dqc` (`0 Alg2 Alg1`)
 
-Limits scaled from solar irradiance using a conversion factor of **2.07** (µmol/m²/s per W/m²).
+Limits scaled from solar irradiance with a factor of **2.07** (µmol/m²/s per W/m²).
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `par_avg < -4` or `> 2.07 × (Sa × 1.5 × mu0^1.2 + 100)` → 2 | Physically possible limit |
 | 2 | `NULL` → 5; `par_avg < -2` or `> 2.07 × (Sa × 1.2 × mu0^1.2 + 50)` → 2 | Extremely rare limit |
 
-#### Illuminance — `lux_avg` → `lux_avg_dqc` (2 digits)
+#### Illuminance — `lux_avg` → `lux_avg_dqc` (`0 Alg2 Alg1`)
 
-Limits scaled from solar irradiance using a conversion factor of **0.1125** (klux per W/m²).
+Limits scaled from solar irradiance with a factor of **0.1125** (klux per W/m²).
 
-| Alg | Check | Flag |
-|-----|-------|------|
+| Alg | Check | Meaning |
+|-----|-------|---------|
 | 1 | `NULL`/`NULL std` → 5; `std = 0` → 2; `lux_avg < -4` or `> 0.1125 × (Sa × 1.5 × mu0^1.2 + 100)` → 2 | Physically possible limit |
 | 2 | `NULL` → 5; `lux_avg < -2` or `> 0.1125 × (Sa × 0.95 × mu0^1.2 + 50)` → 2 | Extremely rare limit |
 
@@ -170,54 +177,54 @@ Limits scaled from solar irradiance using a conversion factor of **0.1125** (klu
 
 ### Meteorological Variables
 
-Limits (`tp_min`, `tp_max`, `press_min`, `press_max`, `rain_max`) come from `INPESONDA_normais.csv`, joined per station. Temporal checks use DuckDB window functions with `LAG()` partitioned by station.
+Limits (`tp_min`, `tp_max`, `press_min`, `press_max`, `rain_max`) come from the climatological normals, joined per station. Temporal checks use DuckDB window functions partitioned by station.
 
 **Note on source column names:** the Parquet file uses `tp_sfc`, `humid`, `press`, `ws10_avg`, `wd10_avg`, and `rain`. The output CSV renames them to `temp_avg`, `rh_avg`, `press_avg`, `ws_avg`, `wd_avg`, and `rain`.
 
-#### Temperature — `tp_sfc` → `temp_avg` / `temp_avg_dqc` (3 digits)
+#### Temperature — `tp_sfc` → `temp_avg` / `temp_avg_dqc`
 
-| Alg | Window | Check | Flag |
-|-----|--------|-------|------|
+| Alg | Window | Check | Meaning |
+|-----|--------|-------|---------|
 | 1 | — | `NULL` → 5; `tp_sfc < tp_min` or `> tp_max` → 2 | Climatic normals bounds |
-| 2 | 6 steps back (1 h) | `NULL diff` → 5; `|Δ1h| ≥ 5 °C` → 2 | Unrealistic short-term jump |
-| 3 | 72 steps back (12 h) | `NULL diff` → 5; `|Δ12h| ≤ 0.5 °C` → 2 | Persistence / stuck sensor |
+| 2 | previous 1 h | `NULL` or < 70% valid readings in the hour → 5; `|tp − last valid reading in the hour| ≥ 5 °C` → 2 | Step |
+| 3 | trailing 12 h | `NULL` or < 3 h of valid readings → 5; `MAX − MIN ≤ 0.5 °C` → 2 | Persistence (stuck sensor) |
 
-#### Relative Humidity — `humid` → `rh_avg` / `rh_avg_dqc` (1 digit)
+#### Relative Humidity — `humid` → `rh_avg` / `rh_avg_dqc` (`0 0 Alg1`)
 
-| Alg | Check | Flag |
-|-----|-------|------|
-| 1 | `humid ≥ 0` and `≤ 100` → 9; otherwise → 5 | Physical range |
+| Alg | Check | Meaning |
+|-----|-------|---------|
+| 1 | `NULL` → 5; `humid ≤ 0` or `> 100` → 2 | Physical range (0% is not physical) |
 
-#### Atmospheric Pressure — `press` → `press_avg` / `press_avg_dqc` (2 digits)
+#### Atmospheric Pressure — `press` → `press_avg` / `press_avg_dqc` (`0 Alg2 Alg1`)
 
-| Alg | Window | Check | Flag |
-|-----|--------|-------|------|
+| Alg | Window | Check | Meaning |
+|-----|--------|-------|---------|
 | 1 | — | `NULL` → 5; `press < press_min` or `> press_max` → 2 | Climatic normals bounds |
-| 2 | 18 steps back (3 h) | `NULL diff` → 5; `|Δ3h| < 6 hPa` → 2 | Insufficient variation (stuck) |
+| 2 | previous 3 h | `NULL` or < 70% valid readings in the 3 h → 5; `|press − first valid reading in the 3 h| > 6 hPa` → 2 | Jump |
 
-#### Wind Speed — `ws10_avg` → `ws_avg` / `ws_avg_dqc` (3 digits)
+#### Wind Speed — `ws10_avg` → `ws_avg` / `ws_avg_dqc`
 
-| Alg | Window | Check | Flag |
-|-----|--------|-------|------|
+| Alg | Window | Check | Meaning |
+|-----|--------|-------|---------|
 | 1 | — | `NULL` → 5; `ws10_avg < 0` or `> 25 m/s` → 2 | Physical range |
-| 2 | 18 steps back (3 h) | `NULL diff` → 5; `|Δ3h| ≤ 0.1 m/s` → 2 | Persistence check |
-| 3 | 72 steps back (12 h) | `NULL diff` → 5; `|Δ12h| ≤ 0.5 m/s` → 2 | Long-term persistence |
+| 2 | trailing 3 h | `NULL` or < 70% valid readings → 5; `MAX − MIN ≤ 0.1 m/s` → 2 | Persistence |
+| 3 | trailing 12 h | `NULL` or < 70% valid readings → 5; `MAX − MIN ≤ 0.5 m/s` → 2 | Long-term persistence |
 
-#### Wind Direction — `wd10_avg` → `wd_avg` / `wd_avg_dqc` (3 digits)
+#### Wind Direction — `wd10_avg` → `wd_avg` / `wd_avg_dqc`
 
-| Alg | Window | Check | Flag |
-|-----|--------|-------|------|
+| Alg | Window | Check | Meaning |
+|-----|--------|-------|---------|
 | 1 | — | `NULL` → 5; `wd10_avg < 0°` or `> 360°` → 2 | Physical range |
-| 2 | 18 steps back (3 h) | `NULL diff` → 5; `|Δ3h| ≤ 1°` → 2 | Persistence check |
-| 3 | 108 steps back (18 h) | `NULL diff` → 5; `|Δ18h| ≤ 10°` → 2 | Long-term persistence |
+| 2 | trailing 3 h | `NULL` or < 70% valid readings → 5; `MAX − MIN ≤ 1°` → 2 | Persistence |
+| 3 | trailing 18 h | `NULL` or < 70% valid readings → 5; `MAX − MIN ≤ 10°` → 2 | Long-term persistence |
 
-#### Precipitation — `rain` → `rain` / `rain_dqc` (3 digits)
+#### Precipitation — `rain` → `rain` / `rain_dqc`
 
-| Alg | Window | Check | Flag |
-|-----|--------|-------|------|
+| Alg | Window | Check | Meaning |
+|-----|--------|-------|---------|
 | 1 | — | `NULL` → 5; `rain < 0` or `> rain_max` → 2 | Climatic normals ceiling |
-| 2 | 6 rows (1 h accumulation) | `NULL sum` → 5; `Σ1h > 25 mm` → 2 | Hourly accumulation limit |
-| 3 | 144 rows (24 h accumulation) | `NULL sum` → 5; `Σ24h > 100 mm` → 2 | Daily accumulation limit |
+| 2 | 1 h accumulation | `NULL sum` → 5; `Σ1h > 25 mm` → 2 | Hourly accumulation limit |
+| 3 | 24 h accumulation | `NULL sum` → 5; `Σ24h > 100 mm` → 2 | Daily accumulation limit |
 
 ---
 
@@ -320,7 +327,7 @@ Jupyter notebook for exploratory analysis of validated output:
 - Reads a monthly CSV from `data/output/`
 - Filters by date range
 - Plots time series of any variable (e.g., `glo_avg`)
-- **DQC heatmap**: 2D grid of days × time-of-day for each DQC column — blue cells = `999`/`99` (good data), red cells = any other code (suspect or missing)
+- **DQC heatmap**: 2D grid of days × time-of-day for each DQC column — blue cells = all algorithms passed (`999`, `099`, `009`), red cells = any other code (suspect or missing)
 - Prints per-variable DQC distribution and data availability percentage
 
 ## Performance
@@ -356,7 +363,7 @@ SET enable_object_cache = true
 | `duckdb` | In-memory SQL engine for all data processing |
 | `pandas` | DataFrame handling for metadata and chunked updates |
 | `numpy` | Numeric operations in solar angle calculations |
-| `astral` | Solar elevation and azimuth calculations |
+| `astral` | Solar elevation (→ zenith angle `azs` and `mu0`) |
 | `timezonefinder` | Automatic timezone detection from coordinates |
 | `pyarrow` | Parquet file reading |
 

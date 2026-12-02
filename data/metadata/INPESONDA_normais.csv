@@ -33,3 +33,5 @@ CTS;20.8;27.7;1011.9;1015.7;200
 FLN;20.8;27.7;1011.9;1015.7;200
 SPK;20.8;27.7;1011.9;1015.7;200
 MDS;20.8;27.7;1011.9;1015.7;200
+
+#usar climatologia mais delta 20% temp e 10% pressao, prec mantém climatologia

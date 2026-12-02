@@ -71,7 +71,10 @@ class auxFunctions:
             raise FileNotFoundError(f"Arquivo 'INPESONDA_stations.csv' não encontrado. Procurou em: {location_csv}")
 
         df_locations = pd.read_csv(location_csv)
-        df_locations['station_normalized'] = df_locations['station'].astype(str).str.strip().str.upper()        
+        df_locations['station_normalized'] = df_locations['station'].astype(str).str.strip().str.upper()
+        # The CSV lists some stations more than once (e.g. BRB ×3); a duplicate key
+        # would multiply every data row in the LEFT JOIN in rodar_validacao.
+        df_locations = df_locations.drop_duplicates(subset='station_normalized', keep='first')
         return df_locations[['station', 'latitude', 'longitude', 'station_normalized']]
 
 
@@ -90,9 +93,10 @@ class auxFunctions:
         if not os.path.exists(normais_csv):
             raise FileNotFoundError(f"Arquivo 'INPESONDA_normais.csv' não encontrado. Procurou em: {normais_csv}")
 
-        df_normais = pd.read_csv(normais_csv, sep=';')
+        df_normais = pd.read_csv(normais_csv, sep=';', comment='#')
 
         df_normais["acronym"] = df_normais["acronym"].astype(str).str.strip().str.upper()
+        df_normais = df_normais.drop_duplicates(subset="acronym", keep="first")
         numeric_cols = ["tp_min", "tp_max", "press_min", "press_max", "rain_max"]
         for col in numeric_cols:
             if col in df_normais.columns:
@@ -117,11 +121,20 @@ class auxFunctions:
             FROM "{tabela_origem}";
         """)
         df = con.execute(f'SELECT * FROM "{temp_table}" ORDER BY "{timestamp_col}"').df()
-        full_range = pd.date_range(start=df[timestamp_col].min(), 
-                                end=df[timestamp_col].max(),
-                                freq=freq)
-        df_full = pd.DataFrame({timestamp_col: full_range})
-        df_full = df_full.merge(df, on=timestamp_col, how="left")
+        # Fill each station on its own range and keep its acronym on the inserted
+        # rows: the validators window by PARTITION BY acronym, so a filled row with
+        # a NULL acronym would leave the station's partition and hide the gap from
+        # the coverage rules (temp/press Alg2, ws/wd persistence).
+        parts = []
+        for acronym, g in df.groupby("acronym", sort=False):
+            full_range = pd.date_range(start=g[timestamp_col].min(),
+                                       end=g[timestamp_col].max(),
+                                       freq=freq)
+            f = pd.DataFrame({timestamp_col: full_range}).merge(
+                g, on=timestamp_col, how="left")
+            f["acronym"] = acronym
+            parts.append(f)
+        df_full = pd.concat(parts, ignore_index=True)
         df_full["valid"] = ~df_full[colunas_para_cast].isna().any(axis=1)
         con.register("df_full_temp", df_full)
         con.execute(f'CREATE OR REPLACE TABLE "{tabela_destino}" AS SELECT * FROM df_full_temp')
@@ -194,7 +207,7 @@ class auxFunctions:
                 n.tp_min, n.tp_max, n.press_min, n.press_max, n.rain_max
             FROM base_fill s
             LEFT JOIN stations m
-                ON s.acronym = m.station
+                ON s.acronym = m.station_normalized
             LEFT JOIN normais_climaticas n
                 ON s.acronym = n.acronym
             ORDER BY s.acronym, s.timestamp

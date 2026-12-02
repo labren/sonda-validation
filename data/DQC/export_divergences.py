@@ -13,11 +13,16 @@ sys.path.insert(0, PROJECT_DIR)
 
 from core.sondaValidator import SolarimetricValidator, MeteoValidator
 
-INPUT_CSV    = os.path.join(SCRIPT_DIR, "CPA1812ED.csv")
-REF_CSV      = os.path.join(SCRIPT_DIR, "CPA1812ED_DQC.csv")
-STATIONS_CSV = os.path.join(SCRIPT_DIR, "metadata", "INPESONDA_stations.csv")
+STATIONS_CSV = os.path.join(PROJECT_DIR, "data", "metadata", "INPESONDA_stations.csv")
 NORMAIS_CSV  = os.path.join(PROJECT_DIR, "data", "metadata", "INPESONDA_normais_climatology.csv")
-OUT_CSV      = os.path.join(SCRIPT_DIR, "divergences_CPA1812.csv")
+
+
+def resolve_paths(station, year, month):
+    """Input, reference, and output-divergences paths for one station-month."""
+    stem = f"{station.upper()}{year % 100:02d}{month:02d}"
+    return (os.path.join(SCRIPT_DIR, f"{stem}ED.csv"),
+            os.path.join(SCRIPT_DIR, f"{stem}ED_DQC.csv"),
+            os.path.join(SCRIPT_DIR, f"divergences_{stem}.csv"))
 
 ED_COLS = ["id", "year", "day", "min",
            "glo_avg", "dir_avg", "diff_avg", "lw_avg", "par_avg", "lux_avg",
@@ -44,7 +49,8 @@ def build_timestamp(row):
     return base + timedelta(minutes=int(row["min"]))
 
 
-def prepare_input(df_raw):
+def prepare_input(df_raw, acronym="CPA"):
+    acronym = acronym.upper()
     df = df_raw.rename(columns=ED_RENAME).copy()
     numeric = ["year", "day", "min", "glo_avg", "dir_avg", "dif_avg", "lw_avg",
                "par_avg", "lux_avg", "tp_sfc", "humid", "press", "rain",
@@ -52,16 +58,16 @@ def prepare_input(df_raw):
     for col in numeric:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
-    df["acronym"]   = "CPA"
+    df["acronym"]   = acronym
     df["timestamp"] = df.apply(build_timestamp, axis=1)
     stations = pd.read_csv(STATIONS_CSV)
-    cpa = stations[stations["station"].str.upper() == "CPA"].iloc[0]
-    df["latitude"]  = float(cpa["latitude"])
-    df["longitude"] = float(cpa["longitude"])
+    st = stations[stations["station"].str.upper() == acronym].iloc[0]
+    df["latitude"]  = float(st["latitude"])
+    df["longitude"] = float(st["longitude"])
     normais = pd.read_csv(NORMAIS_CSV, sep=";")
-    cpa_n = normais[normais["acronym"].str.upper() == "CPA"].iloc[0]
+    st_n = normais[normais["acronym"].str.upper() == acronym].iloc[0]
     for col in ["tp_min", "tp_max", "press_min", "press_max", "rain_max"]:
-        df[col] = float(cpa_n[col]) if pd.notna(cpa_n[col]) else None
+        df[col] = float(st_n[col]) if pd.notna(st_n[col]) else None
     for col in ["glo_std", "dir_std", "dif_std", "lw_std", "par_std", "lux_std",
                 "temp_std", "ws_std", "wd_std"]:
         df[col] = 1.0
@@ -94,9 +100,23 @@ def run_validation(df_input):
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="Export per-row DQC divergences vs the SONDA reference.")
+    ap.add_argument("--station", default="CPA")
+    ap.add_argument("--year", type=int, default=2018)
+    ap.add_argument("--month", type=int, default=12)
+    args = ap.parse_args()
+
+    INPUT_CSV, REF_CSV, OUT_CSV = resolve_paths(args.station, args.year, args.month)
+    for path in (INPUT_CSV, REF_CSV):
+        if not os.path.exists(path):
+            sys.exit(f"missing {os.path.basename(path)} — run fetch_sonda.py first:\n"
+                     f"  python data/DQC/fetch_sonda.py --station {args.station} "
+                     f"--year {args.year} --months {args.month}")
+
     df_raw   = load_csv(INPUT_CSV, ED_COLS)
     df_ref   = load_csv(REF_CSV,   DQC_REF_COLS)
-    df_input = prepare_input(df_raw)
+    df_input = prepare_input(df_raw, args.station)
     df_our   = run_validation(df_input)
 
     key = ["year", "day", "min"]
