@@ -28,8 +28,7 @@ sonda-validation/
 │   ├── output/                    # Validated output CSVs, organized by station/month
 │   └── DQC/                       # Test area: comparison with the INPE reference
 ├── tests/                         # Automated tests
-├── fill_climatology.py            # Fills the gaps in sonda_climatology.csv
-├── transform_climatology.py       # Generates INPESONDA_normais_climatology.csv from it
+├── transform_climatology.py       # Generates the limits per station from sonda_climatology.csv
 ├── PENDENCIAS.md                  # Open issues (in Portuguese)
 └── validation.ipynb               # EDA and DQC visualization notebook
 ```

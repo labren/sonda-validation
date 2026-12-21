@@ -42,8 +42,37 @@ Separado por vírgula. Traz os valores climatológicos sem margem, antes de vira
 | `tp_min`, `tp_max` | Temperatura (°C) |
 | `prec_cum` | Chuva acumulada no ano (mm) |
 
-Parte dos valores não veio da estação climatológica: foi estimada para preencher lacunas.
-A lista está em `FILLS`, no `fill_climatology.py`.
+### Valores estimados
+
+71 valores, de 20 estações, não vieram da estação climatológica: ela não tinha o dado, e
+eles foram estimados à mão. Fontes: estações próximas da própria tabela, normais do INMET
+(1981–2010 e 1991–2020), mapas de chuva do IBGE e da ANA e interpolação por altitude e
+latitude. Se aparecer uma medida melhor, estes são os primeiros a trocar.
+
+| Estação | `press_min` | `press_max` | `tp_min` | `tp_max` | `prec_cum` |
+|---|---:|---:|---:|---:|---:|
+| `BJD` | 1011 | 1017 | 18 | 30 | 620 |
+| `CAI` | 1008 | 1013 | 22 | 36 | 550 |
+| `CBA` | 1008 | 1015 | — | — | — |
+| `CGR` | 1010,5 | 1017,5 | 20 | 32 | — |
+| `CGR*` | 1010,5 | 1017,5 | 20 | 32 | 1400 |
+| `CHP` | 1015 | 1024 | — | — | — |
+| `CMS` | — | — | — | 26,5 | — |
+| `CPA` | 1012 | 1019 | 12 | 27 | 1580 |
+| `JOI` | 1011,5 | 1019,5 | 16 | 26,5 | — |
+| `MDS` | — | — | — | 27 | — |
+| `OPO` | 1007,5 | 1013 | 23 | 34 | 2400 |
+| `ORN` | — | — | 15 | 30 | 1500 |
+| `ORN*` | — | — | 15 | 30 | 1500 |
+| `PIR` | 1010,5 | 1016,5 | 22 | 34 | 500 |
+| `PMA` | 1008,5 | 1016,5 | — | — | — |
+| `RLM` | 1007,5 | 1012,5 | 22,5 | 34 | 2200 |
+| `SCR` | — | — | 17 | 30 | 450 |
+| `TLG` | — | — | 19 | — | — |
+| `TMA` | 1011 | 1016 | 23 | 31 | 700 |
+| `TRI` | 1011 | 1017 | 14 | 28 | 950 |
+
+"—" indica que o valor da tabela não é estimado. As demais estações não têm estimativas.
 
 ## Como atualizar os limites
 
@@ -65,6 +94,6 @@ python transform_climatology.py
 Para incluir uma estação:
 
 1. Acrescente-a em `INPESONDA_stations.csv` e em `sonda_climatology.csv`.
-2. Se faltar algum valor climatológico, inclua a estimativa em `FILLS` e rode
-   `python fill_climatology.py`.
+2. Se faltar algum valor climatológico, escreva a estimativa em `sonda_climatology.csv` e
+   registre-a na tabela "Valores estimados".
 3. Rode `python transform_climatology.py`.
