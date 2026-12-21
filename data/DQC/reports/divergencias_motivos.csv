@@ -1,0 +1,55 @@
+reason,var,our,ref,stem,n,motivo,acao
+R0,dif_avg,999,599,BRB1801ED,1,outros (< 50 casos por padrão),—
+R0,dif_avg,999,599,CGR1512ED,35,outros (< 50 casos por padrão),—
+R0,dif_avg,999,599,PMA1512ED,8,outros (< 50 casos por padrão),—
+R0,dir_avg,529,552,BRB1801ED,2,outros (< 50 casos por padrão),—
+R0,dir_avg,599,552,BRB1801ED,4,outros (< 50 casos por padrão),—
+R0,dir_avg,999,599,BRB1801ED,7,outros (< 50 casos por padrão),—
+R0,glo_avg,999,299,ORN1512ED,1,outros (< 50 casos por padrão),—
+R0,glo_avg,999,552,BRB1801ED,1,outros (< 50 casos por padrão),—
+R0,glo_avg,999,599,BRB1801ED,4,outros (< 50 casos por padrão),—
+R0,lw_avg,999,599,BRB1801ED,2,outros (< 50 casos por padrão),—
+R0,press_avg,529,099,PMA1512ED,48,outros (< 50 casos por padrão),—
+R0,temp_avg,529,999,PMA1512ED,2,outros (< 50 casos por padrão),—
+R0,temp_avg,999,552,PMA1512ED,2,outros (< 50 casos por padrão),—
+R1,glo_avg,599,999,CGR1512ED,42838,"glo Alg3 sem dir: Sum indisponível (nós 5, INPE 9)",adiado (item 1)
+R1,glo_avg,599,999,PMA1512ED,21316,"glo Alg3 sem dir: Sum indisponível (nós 5, INPE 9)",adiado (item 1)
+R10,temp_avg,959,529,BRB1801ED,1,temp Alg2 do INPE não reproduzível,depende do INPE
+R10,temp_avg,999,529,BRB1801ED,1,temp Alg2 do INPE não reproduzível,depende do INPE
+R10,temp_avg,999,529,CGR1512ED,981,temp Alg2 do INPE não reproduzível,depende do INPE
+R10,temp_avg,999,529,PMA1512ED,853,temp Alg2 do INPE não reproduzível,depende do INPE
+R11,press_avg,099,529,CGR1512ED,20,"press Alg2 em bloco, sem salto de 3 h",depende do INPE
+R11,press_avg,099,529,PMA1512ED,133,"press Alg2 em bloco, sem salto de 3 h",depende do INPE
+R13,press_avg,059,099,BRB1801ED,252,"press Alg2 sem 70% das leituras em 3 h (nós 5, INPE 9)",decisão (Run 12)
+R13,press_avg,059,099,CGR1512ED,126,"press Alg2 sem 70% das leituras em 3 h (nós 5, INPE 9)",decisão (Run 12)
+R13,press_avg,059,099,ORN1512ED,126,"press Alg2 sem 70% das leituras em 3 h (nós 5, INPE 9)",decisão (Run 12)
+R13,press_avg,059,099,PMA1512ED,126,"press Alg2 sem 70% das leituras em 3 h (nós 5, INPE 9)",decisão (Run 12)
+R2,glo_avg,599,999,BRB1801ED,585,"glo Alg3 com Sum ≤ 50: INPE ora 5, ora 9",depende do INPE
+R2,glo_avg,599,999,ORN1512ED,86,"glo Alg3 com Sum ≤ 50: INPE ora 5, ora 9",depende do INPE
+R3,glo_avg,999,599,BRB1801ED,299,"glo Alg3 após falha da dir: INPE ora 5, ora 9",depende do INPE
+R4,dif_avg,999,552,BRB1801ED,228,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R4,dif_avg,999,552,ORN1512ED,653,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R4,dif_avg,999,552,PMA1512ED,1,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R4,dir_avg,299,552,ORN1512ED,9,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R4,dir_avg,999,552,BRB1801ED,426,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R4,dir_avg,999,552,ORN1512ED,704,dir/dif reprovados pelo INPE sem causa nos dados,depende do INPE
+R5,dir_avg,999,299,ORN1512ED,1,dir Alg3: resíduo do fechamento ±50 W/m²,aceito
+R7,dif_avg,529,552,BRB1801ED,3,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R7,dif_avg,529,552,CGR1512ED,5,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R7,dif_avg,529,999,CGR1512ED,69,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R7,dif_avg,599,529,BRB1801ED,2,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R7,dif_avg,599,529,CGR1512ED,2,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R7,dif_avg,999,529,CGR1512ED,29,Sa = S0/UA² (era 1361 fixo): resta a fronteira,corrigido
+R8,dif_avg,599,552,PMA1512ED,56,leitura constante (std = 0): ED sem desvio padrão,limite do estudo
+R8,glo_avg,599,552,CGR1512ED,118,leitura constante (std = 0): ED sem desvio padrão,limite do estudo
+R8,glo_avg,599,552,PMA1512ED,172,leitura constante (std = 0): ED sem desvio padrão,limite do estudo
+R9,temp_avg,559,999,BRB1801ED,42,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,559,999,CGR1512ED,42,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,559,999,ORN1512ED,42,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,559,999,PMA1512ED,42,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,599,999,BRB1801ED,137,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,599,999,CGR1512ED,137,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,599,999,ORN1512ED,137,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,599,999,PMA1512ED,137,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,959,999,BRB1801ED,41,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo
+R9,temp_avg,959,999,PMA1512ED,46,"temp sem histórico suficiente (início do arquivo, lacunas)",artefato do estudo

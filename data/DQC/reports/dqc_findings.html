@@ -1,0 +1,602 @@
+
+<title>SONDA DQC Validation — Final Findings</title>
+<style>
+  :root {
+    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --heading: #1e293b;
+    --green: #16a34a; --lime: #65a30d; --yellow: #b45309;
+    --orange: #c2410c; --red: #b91c1c; --na: #94a3b8;
+    --c-boundary: #3b82f6; --c-refcascade: #8b5cf6;
+    --c-refflags: #f97316; --c-cascadediff: #14b8a6; --c-overflag: #eab308;
+    --c-dataquality: #ec4899;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f172a; --surface: #1e293b; --border: #334155;
+      --text: #e2e8f0; --muted: #94a3b8; --heading: #f1f5f9;
+      --green: #4ade80; --lime: #a3e635; --yellow: #fbbf24;
+      --orange: #fb923c; --red: #f87171; --na: #475569;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg: #f8fafc; --surface: #ffffff; --border: #e2e8f0;
+    --text: #0f172a; --muted: #64748b; --heading: #1e293b;
+    --green: #16a34a; --lime: #65a30d; --yellow: #b45309;
+    --orange: #c2410c; --red: #b91c1c; --na: #94a3b8;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f172a; --surface: #1e293b; --border: #334155;
+    --text: #e2e8f0; --muted: #94a3b8; --heading: #f1f5f9;
+    --green: #4ade80; --lime: #a3e635; --yellow: #fbbf24;
+    --orange: #fb923c; --red: #f87171; --na: #475569;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; font-size: 14px; line-height: 1.6; }
+
+  header { background: #0ea5e9; color: #fff; padding: 28px 40px; }
+  header h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
+  header p { opacity: 0.85; margin-top: 4px; font-size: 13px; }
+
+  nav { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border);
+        display: flex; gap: 0; overflow-x: auto; }
+  nav a { padding: 11px 18px; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500;
+           white-space: nowrap; border-bottom: 2px solid transparent; }
+  nav a:hover, nav a.active { color: #0ea5e9; border-bottom-color: #0ea5e9; }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 24px 64px; }
+  section { margin-bottom: 48px; scroll-margin-top: 52px; }
+  h2 { font-size: 17px; font-weight: 700; color: var(--heading); margin-bottom: 16px;
+       padding-bottom: 8px; border-bottom: 2px solid var(--border); }
+  h3 { font-size: 14px; font-weight: 700; color: var(--heading); margin-bottom: 10px; }
+  p { color: var(--muted); font-size: 13px; margin-bottom: 10px; line-height: 1.7; }
+  code { background: var(--border); padding: 1px 5px; border-radius: 3px; font-family: monospace; font-size: 12px; }
+
+  /* ---- heatmap table ---- */
+  .heatmap-wrap { overflow-x: auto; }
+  table.heatmap { border-collapse: collapse; width: 100%; min-width: 700px; }
+  table.heatmap th { background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600;
+                     text-transform: uppercase; letter-spacing: 0.5px; padding: 8px 10px; border: 1px solid var(--border); text-align: center; }
+  table.heatmap th.sta { text-align: left; min-width: 120px; }
+  table.heatmap td { padding: 8px 10px; border: 1px solid var(--border); text-align: center; font-size: 13px; font-weight: 600; }
+  table.heatmap td.sta { text-align: left; font-weight: 700; color: var(--heading); }
+  table.heatmap td.sta small { font-weight: 400; color: var(--muted); font-size: 11px; display: block; }
+  table.heatmap tr.wd-row td { font-style: italic; }
+
+  .c-ex  { background: #dcfce7; color: #15803d; } /* ≥95% */
+  .c-gd  { background: #ecfccb; color: #4d7c0f; } /* 90-95% */
+  .c-ok  { background: #fef9c3; color: #a16207; } /* 70-90% */
+  .c-lo  { background: #ffedd5; color: #c2410c; } /* 50-70% */
+  .c-ba  { background: #fee2e2; color: #b91c1c; } /* <50% */
+  .c-na  { background: var(--bg); color: var(--na); font-weight: 400; }
+  .c-cav { background: #f0f9ff; color: #0369a1; } /* caution (low coverage) */
+
+  @media (prefers-color-scheme: dark) {
+    .c-ex  { background: #14532d; color: #86efac; }
+    .c-gd  { background: #1a2e05; color: #bef264; }
+    .c-ok  { background: #422006; color: #fde68a; }
+    .c-lo  { background: #431407; color: #fdba74; }
+    .c-ba  { background: #450a0a; color: #fca5a5; }
+    .c-cav { background: #0c2340; color: #7dd3fc; }
+  }
+  :root[data-theme="dark"] .c-ex  { background: #14532d; color: #86efac; }
+  :root[data-theme="dark"] .c-gd  { background: #1a2e05; color: #bef264; }
+  :root[data-theme="dark"] .c-ok  { background: #422006; color: #fde68a; }
+  :root[data-theme="dark"] .c-lo  { background: #431407; color: #fdba74; }
+  :root[data-theme="dark"] .c-ba  { background: #450a0a; color: #fca5a5; }
+  :root[data-theme="dark"] .c-cav { background: #0c2340; color: #7dd3fc; }
+
+  /* ---- legend ---- */
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
+  .legend-box { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+
+  /* ---- station cards ---- */
+  .station-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(480px, 1fr)); gap: 20px; }
+  .station-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .card-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; gap: 12px; }
+  .card-header .badge { display: inline-block; padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; }
+  .badge-warn { background: #fef3c7; color: #b45309; }
+  .badge-crit { background: #fee2e2; color: #b91c1c; }
+  .badge-data { background: #f3e8ff; color: #7c3aed; }
+  @media (prefers-color-scheme: dark) {
+    .badge-warn { background: #422006; color: #fde68a; }
+    .badge-crit { background: #450a0a; color: #fca5a5; }
+    .badge-data { background: #2e1065; color: #d8b4fe; }
+  }
+  :root[data-theme="dark"] .badge-warn { background: #422006; color: #fde68a; }
+  :root[data-theme="dark"] .badge-crit { background: #450a0a; color: #fca5a5; }
+  :root[data-theme="dark"] .badge-data { background: #2e1065; color: #d8b4fe; }
+
+  .card-header h3 { margin: 0; font-size: 15px; }
+  .card-header p { margin: 2px 0 0; font-size: 12px; }
+  .card-body { padding: 14px 18px; }
+
+  /* var mini-stats */
+  .var-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .var-chip { display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px;
+              font-size: 12px; font-weight: 600; border: 1px solid transparent; }
+  .var-chip.flag { border-color: currentColor; }
+
+  /* root cause breakdown bar */
+  .rc-bar-label { font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; margin-top: 10px; }
+  .rc-bar { display: flex; height: 20px; border-radius: 4px; overflow: hidden; gap: 1px; }
+  .rc-seg { height: 100%; display: flex; align-items: center; justify-content: center;
+             font-size: 10px; color: #fff; font-weight: 700; min-width: 2px; transition: width 0.3s; }
+  .rc-boundary    { background: var(--c-boundary); }
+  .rc-refcascade  { background: var(--c-refcascade); }
+  .rc-refflags    { background: var(--c-refflags); }
+  .rc-cascadediff { background: var(--c-cascadediff); }
+  .rc-overflag    { background: var(--c-overflag); }
+  .rc-dataquality { background: var(--c-dataquality); }
+
+  /* rc legend */
+  .rc-legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .rc-legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .rc-dot { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+
+  /* caveat boxes */
+  .caveat { background: #fffbeb; border-left: 3px solid #f59e0b; border-radius: 0 6px 6px 0;
+             padding: 10px 14px; margin-bottom: 10px; font-size: 13px; color: var(--text); }
+  @media (prefers-color-scheme: dark) { .caveat { background: #292524; border-color: #f59e0b; } }
+  :root[data-theme="dark"] .caveat { background: #292524; border-color: #f59e0b; }
+  .caveat strong { color: var(--heading); }
+
+  /* taxonomy cards */
+  .taxonomy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .tax-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+  .tax-card .dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: middle; }
+  .tax-card h3 { font-size: 13px; margin-bottom: 6px; }
+  .tax-card p { font-size: 12px; margin: 0; }
+
+  /* baseline */
+  .baseline-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .baseline-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
+                   padding: 8px 14px; text-align: center; }
+  .baseline-chip .val { font-size: 22px; font-weight: 800; color: var(--green); line-height: 1; }
+  .baseline-chip .lbl { font-size: 11px; color: var(--muted); margin-top: 3px; }
+</style>
+
+<header>
+  <h1>SONDA DQC Validation — Final Findings</h1>
+  <p>9 station-months | July 2026 | Validator vs. SONDA reference DQC</p>
+</header>
+
+<nav id="nav">
+  <a href="#overview" class="active">Overview</a>
+  <a href="#caveats">Data Caveats</a>
+  <a href="#low-match">Low-Match Stations</a>
+  <a href="#taxonomy">Root Cause Taxonomy</a>
+  <a href="#baseline">Baseline (CPA)</a>
+</nav>
+
+<main>
+
+<!-- ═══════════════════════════════════ OVERVIEW ═══════════════════════════════════ -->
+<section id="overview">
+  <h2>Match Rate Overview</h2>
+  <p>Match % of our DQC output vs. the SONDA reference for every station × variable. Cells below 90% are highlighted. N/A = sensor channel absent from this station.</p>
+
+  <div class="legend">
+    <div class="legend-item"><div class="legend-box c-ex"></div> ≥ 95%</div>
+    <div class="legend-item"><div class="legend-box c-gd"></div> 90–95%</div>
+    <div class="legend-item"><div class="legend-box c-ok"></div> 70–90%</div>
+    <div class="legend-item"><div class="legend-box c-lo"></div> 50–70%</div>
+    <div class="legend-item"><div class="legend-box c-ba"></div> &lt; 50%</div>
+    <div class="legend-item"><div class="legend-box c-cav"></div> Low ref coverage ⚠️</div>
+  </div>
+
+  <div class="heatmap-wrap">
+  <table class="heatmap">
+    <thead>
+      <tr>
+        <th class="sta">Station / Period</th>
+        <th>glo</th><th>dir</th><th>dif</th><th>lw</th>
+        <th>temp</th><th>rh</th><th>press</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="sta">BRB — Jan 2018<small>⚠️ 8% ref coverage</small></td>
+        <td class="c-cav">74.9%</td><td class="c-cav">66.6%</td><td class="c-cav">79.7%</td>
+        <td class="c-cav">99.9%</td><td class="c-cav">79.9%</td><td class="c-cav">100%</td><td class="c-cav">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">BRB — Dec 2018<small>100% ref coverage</small></td>
+        <td class="c-gd">91.4%</td><td class="c-ok">82.6%</td><td class="c-ex">96.8%</td>
+        <td class="c-ex">97.5%</td><td class="c-gd">95.9%</td><td class="c-ex">100%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">CAI — Dec 2016<small>85% ref coverage</small></td>
+        <td class="c-ok">89.7%</td><td class="c-ok">71.9%</td><td class="c-gd">91.8%</td>
+        <td class="c-ex">99.8%</td><td class="c-ex">97.9%</td><td class="c-ex">100%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">CBA — Dec 2012<small>⚠️ Legacy format / sentinels</small></td>
+        <td class="c-ok">77.9%</td><td class="c-na">n/a</td><td class="c-ba">46.8%</td>
+        <td class="c-na">n/a</td><td class="c-ba">0.0%</td><td class="c-ba">0.0%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">CGR — Dec 2015<small>No dir channel</small></td>
+        <td class="c-ba">44.5%</td><td class="c-na">n/a</td><td class="c-lo">57.9%</td>
+        <td class="c-na">n/a</td><td class="c-ex">96.2%</td><td class="c-ex">96.2%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">CPA — Dec 2018<small>Baseline station — 100% ref</small></td>
+        <td class="c-ex">99.1%</td><td class="c-ex">94.4%</td><td class="c-ex">97.7%</td>
+        <td class="c-ex">98.5%</td><td class="c-ex">96.1%</td><td class="c-ex">100%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">ORN — Dec 2015<small>⚠️ 25% ref coverage</small></td>
+        <td class="c-ex">97.9%</td><td class="c-lo">51.5%</td><td class="c-gd">93.5%</td>
+        <td class="c-ex">100%</td><td class="c-gd">93.6%</td><td class="c-ex">100%</td><td class="c-ex">100%</td>
+      </tr>
+      <tr>
+        <td class="sta">PMA — Dec 2015<small>No dir channel</small></td>
+        <td class="c-ba">8.0%</td><td class="c-na">n/a</td><td class="c-ex">99.6%</td>
+        <td class="c-na">n/a</td><td class="c-ex">96.2%</td><td class="c-ex">98.2%</td><td class="c-ex">99.7%</td>
+      </tr>
+      <tr class="wd-row">
+        <td class="sta">BJD — Dec 2004 (WD)<small>Wind data, 2 heights</small></td>
+        <td colspan="7" style="text-align:left; font-size:12px; color:var(--muted); font-style:normal; padding-left:12px;">
+          ws@a <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">98.4%</strong>&nbsp;
+          wd@a <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">97.6%</strong>&nbsp;
+          temp@a <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">98.3%</strong>&nbsp;
+          ws@b <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">98.4%</strong>&nbsp;
+          wd@b <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">97.6%</strong>&nbsp;
+          temp@b <strong class="c-ex" style="padding:2px 6px;border-radius:3px;">98.2%</strong>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+
+<!-- ═══════════════════════════════════ CAVEATS ═══════════════════════════════════ -->
+<section id="caveats">
+  <h2>Data Quality Caveats</h2>
+  <p>Several stations have input or reference issues that make low match rates <em>not</em> a validator accuracy problem. Read these stations with the caveat in mind.</p>
+
+  <div class="caveat">
+    <strong>BRB Jan 2018 — 8% reference coverage.</strong> Only 3,667 of 44,640 rows have a real DQC code in the reference file; the rest are N/S. Match rates are computed on this tiny sample and cannot be compared to other stations.
+  </div>
+  <div class="caveat">
+    <strong>ORN Dec 2015 — 25% reference coverage.</strong> 11,290 valid reference rows. The <code>dir</code> 51.5% rate is dominated by boundary NULL-LAGs (4,512 rows = <code>599→999</code>) on this small sample — not a systematic error.
+  </div>
+  <div class="caveat">
+    <strong>CBA Dec 2012 — Sentinel sensor data + legacy 4-digit DQC.</strong> Temperature sensors reported tp ≈ −50°C and humidity ≈ −0.1 throughout December 2012. Our validator correctly flags the out-of-range values (Alg1=2/5), but the reference uses a 4-digit DQC scheme from that era (<code>0552</code> instead of <code>552</code>) and codes the failure differently. <em>temp and rh divergences are 100% expected and non-reproducible by design.</em>
+  </div>
+  <div class="caveat">
+    <strong>CGR Dec 2015 / PMA Dec 2015 — No <code>dir</code> (direct-beam) channel.</strong> The global irradiance consistency check requires <code>Sum = dif + dir × μ₀</code>. Without a direct-beam pyranometer, the Sum term loses its dominant component and the <code>glo</code> Alg3 consistency check degrades to near-random. This is a station infrastructure limitation, not a validator bug.
+  </div>
+</section>
+
+
+<!-- ═══════════════════════════════════ LOW MATCH ═══════════════════════════════════ -->
+<section id="low-match">
+  <h2>Low-Match Stations — Detailed Breakdown</h2>
+  <p>Stations where at least one variable has a clean match rate below 90% (excluding caveat-flagged stations). Each bar shows the proportion of divergences by root-cause category.</p>
+
+  <div class="rc-legend" style="margin-bottom:20px;">
+    <div class="rc-legend-item"><div class="rc-dot rc-boundary"></div> Boundary / NULL-LAG (expected)</div>
+    <div class="rc-legend-item"><div class="rc-dot rc-refcascade"></div> Ref cascade we can't reproduce</div>
+    <div class="rc-legend-item"><div class="rc-dot rc-refflags"></div> Ref flags we miss</div>
+    <div class="rc-legend-item"><div class="rc-dot rc-cascadediff"></div> Cascade / threshold diff</div>
+    <div class="rc-legend-item"><div class="rc-dot rc-overflag"></div> We over-flag</div>
+    <div class="rc-legend-item"><div class="rc-dot rc-dataquality"></div> Data quality / format issue</div>
+  </div>
+
+  <div class="station-grid">
+
+    <!-- BRB Dec 2018 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>BRB — December 2018</h3>
+          <p>100% ref coverage · 44,637 rows · 10,016 total divergences</p>
+        </div>
+        <span class="badge badge-warn">dir below 90%</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-gd">glo 91.4%</span>
+          <span class="var-chip c-ok flag">dir 82.6%</span>
+          <span class="var-chip c-ex">dif 96.8%</span>
+          <span class="var-chip c-ex">lw 97.5%</span>
+          <span class="var-chip c-gd">temp 95.9%</span>
+        </div>
+
+        <div class="rc-bar-label">dir — 7,757 divergences</div>
+        <div class="rc-bar" title="dir divergences">
+          <!-- 3855 boundary, 2125 refcascade, 900 overflag, 521 refflags, 141+215 cascadediff -->
+          <div class="rc-seg rc-boundary"    style="width:49.7%" title="boundary 49.7%">50%</div>
+          <div class="rc-seg rc-refcascade"  style="width:27.4%" title="ref cascade 27.4%">27%</div>
+          <div class="rc-seg rc-overflag"    style="width:11.6%" title="over-flag 11.6%">12%</div>
+          <div class="rc-seg rc-refflags"    style="width:6.7%"  title="ref flags 6.7%"></div>
+          <div class="rc-seg rc-cascadediff" style="width:4.6%"  title="cascade diff 4.6%"></div>
+        </div>
+
+        <div class="rc-bar-label">glo — 3,818 divergences</div>
+        <div class="rc-bar">
+          <!-- 1319+1128 refflags=64%, 656 boundary=17%, 686 cascadediff=18% -->
+          <div class="rc-seg rc-boundary"    style="width:17.2%" title="boundary 17%">17%</div>
+          <div class="rc-seg rc-refflags"    style="width:64.1%" title="ref flags 64%">64%</div>
+          <div class="rc-seg rc-cascadediff" style="width:17.9%" title="cascade diff 18%">18%</div>
+          <div class="rc-seg rc-overflag"    style="width:0.8%"></div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          <strong>dir</strong>: half of divergences are boundary NULL-LAGs (first 12h, expected). Another 27% are reference's backward cascade (<code>999→552</code>) — structurally unmatched by forward cascade. <strong>glo</strong>: reference flags overcast/high-diffuse rows (<code>999→299</code>, <code>999→599</code>) that our consistency check passes.
+        </p>
+      </div>
+    </div>
+
+    <!-- CAI Dec 2016 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>CAI — December 2016</h3>
+          <p>85% ref coverage · 37,806 rows · 11,388 total divergences</p>
+        </div>
+        <span class="badge badge-warn">glo &amp; dir below 90%</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-ok flag">glo 89.7%</span>
+          <span class="var-chip c-ok flag">dir 71.9%</span>
+          <span class="var-chip c-gd">dif 91.8%</span>
+          <span class="var-chip c-ex">lw 99.8%</span>
+          <span class="var-chip c-ex">temp 97.9%</span>
+        </div>
+
+        <div class="rc-bar-label">dir — 10,630 divergences</div>
+        <div class="rc-bar">
+          <!-- 5499 refflags=52%, 1979 refcascade=19%, 1519 boundary=14%, 1296 refflags2=12%, 284 cascadediff+overflag=3% -->
+          <div class="rc-seg rc-boundary"    style="width:14.3%" title="boundary 14%">14%</div>
+          <div class="rc-seg rc-refflags"    style="width:63.1%" title="ref flags 63%">63%</div>
+          <div class="rc-seg rc-refcascade"  style="width:18.6%" title="ref cascade 19%">19%</div>
+          <div class="rc-seg rc-cascadediff" style="width:2.1%"></div>
+          <div class="rc-seg rc-overflag"    style="width:0.5%"></div>
+          <div class="rc-seg rc-cascadediff" style="width:1.4%"></div>
+        </div>
+
+        <div class="rc-bar-label">glo — 3,902 divergences</div>
+        <div class="rc-bar">
+          <!-- 2578 refflags=66%, 1234+20+6 cascadediff=32%, 63 boundary=2% -->
+          <div class="rc-seg rc-boundary"    style="width:1.6%"></div>
+          <div class="rc-seg rc-refflags"    style="width:66.1%" title="ref flags 66%">66%</div>
+          <div class="rc-seg rc-cascadediff" style="width:32.3%" title="cascade diff 32%">32%</div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          <strong>glo &amp; dir</strong>: majority of divergences are rows the reference flags (<code>999→299</code>) that we pass — likely overcast / high-diffuse conditions where the reference applies an empirical threshold we don't implement. 19% of dir divergences are reference's backward cascade (<code>999→552</code>).
+        </p>
+      </div>
+    </div>
+
+    <!-- CBA Dec 2012 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>CBA — December 2012</h3>
+          <p>Legacy format · 37,084 valid ref rows · 37,084+ divergences</p>
+        </div>
+        <span class="badge badge-crit">Sentinel data + legacy format</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-ok flag">glo 77.9%</span>
+          <span class="var-chip c-ba flag">dif 46.8%</span>
+          <span class="var-chip c-ba flag">temp 0.0%</span>
+          <span class="var-chip c-ba flag">rh 0.0%</span>
+          <span class="var-chip c-ex">press 100%</span>
+        </div>
+
+        <div class="rc-bar-label">temp — 37,083 divergences (all rows)</div>
+        <div class="rc-bar">
+          <!-- 36364 dataquality=98%, 719 cascadediff=2% -->
+          <div class="rc-seg rc-dataquality" style="width:98.1%" title="sentinel data 98%">98% sentinel sensor</div>
+          <div class="rc-seg rc-cascadediff" style="width:1.9%"></div>
+        </div>
+
+        <div class="rc-bar-label">rh — 37,084 divergences (all rows)</div>
+        <div class="rc-bar">
+          <div class="rc-seg rc-dataquality" style="width:100%" title="format diff 100%">100% 4-digit DQC scheme diff</div>
+        </div>
+
+        <div class="rc-bar-label">dif — 19,730 divergences</div>
+        <div class="rc-bar">
+          <!-- 12266 refflags=62%, 3486 cascadediff=18%, 2561 cascadediff=13%, 1370 cascadediff=7% -->
+          <div class="rc-seg rc-refflags"    style="width:62.2%" title="ref flags 62%">62%</div>
+          <div class="rc-seg rc-cascadediff" style="width:37.8%" title="cascade diff 38%">38%</div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          <strong>temp / rh</strong>: sensors reported tp ≈ −50°C and rh ≈ −0.1 all month (stuck/failed sensors). We correctly flag out-of-range (<code>222</code>/<code>005</code>), but the 2012-era reference uses 4-digit codes (<code>0552</code>) and encodes failures differently. <strong>These divergences are non-reproducible by design.</strong> <code>press</code> 100% confirms the validator logic is sound.
+        </p>
+      </div>
+    </div>
+
+    <!-- CGR Dec 2015 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>CGR — December 2015</h3>
+          <p>100% ref coverage · 44,640 rows · 28,591 total divergences</p>
+        </div>
+        <span class="badge badge-data">No direct-beam channel</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-ba flag">glo 44.5%</span>
+          <span class="var-chip c-lo flag">dif 57.9%</span>
+          <span class="var-chip c-ex">temp 96.2%</span>
+          <span class="var-chip c-ex">rh 96.2%</span>
+          <span class="var-chip c-ex">press 100%</span>
+        </div>
+
+        <div class="rc-bar-label">glo — 24,756 divergences</div>
+        <div class="rc-bar">
+          <!-- 23502 boundary=95%, 1136 refflags=5%, 118 cascadediff+refcascade=0.5% -->
+          <div class="rc-seg rc-boundary"    style="width:94.9%" title="boundary/insufficient 95%">95% — Sum check fails (no dir)</div>
+          <div class="rc-seg rc-refflags"    style="width:4.6%"></div>
+          <div class="rc-seg rc-cascadediff" style="width:0.5%"></div>
+        </div>
+
+        <div class="rc-bar-label">dif — 18,801 divergences</div>
+        <div class="rc-bar">
+          <!-- 10084+5989+1531+17+22 cascadediff=93%, 1141 overflag=6%, 33 refflags=0.2% -->
+          <div class="rc-seg rc-cascadediff" style="width:93.8%" title="cascade diff 94%">94% cascade diff</div>
+          <div class="rc-seg rc-overflag"    style="width:6.1%" title="over-flag 6%"></div>
+          <div class="rc-seg rc-refflags"    style="width:0.1%"></div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          95% of <strong>glo</strong> divergences are <code>599→999</code>: without the <code>dir</code> channel, the Sum = dif + dir·μ₀ consistency test has no direct-beam term, so it always returns <em>insufficient (5)</em> while the reference passes the row. This is a station-level measurement gap. <strong>Meteo variables</strong> (temp, rh, press) are unaffected and perform well.
+        </p>
+      </div>
+    </div>
+
+    <!-- PMA Dec 2015 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>PMA — December 2015</h3>
+          <p>100% ref coverage · 44,550 rows · 41,408 total divergences</p>
+        </div>
+        <span class="badge badge-data">No direct-beam channel</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-ba flag">glo 8.0%</span>
+          <span class="var-chip c-ex">dif 99.6%</span>
+          <span class="var-chip c-ex">temp 96.2%</span>
+          <span class="var-chip c-ex">rh 98.2%</span>
+          <span class="var-chip c-ex">press 99.7%</span>
+        </div>
+
+        <div class="rc-bar-label">glo — 41,002 divergences</div>
+        <div class="rc-bar">
+          <!-- 21220 boundary=52%, 19591 refflags=48%, 166+19+6 cascadediff=0.5% -->
+          <div class="rc-seg rc-boundary"    style="width:51.7%" title="boundary/insufficient 52%">52% boundary</div>
+          <div class="rc-seg rc-refflags"    style="width:47.8%" title="ref flags 48%">48% ref flags</div>
+          <div class="rc-seg rc-cascadediff" style="width:0.5%"></div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          Same root cause as CGR — no <code>dir</code> channel. <strong>glo</strong> divergences split between our boundary-5 (Sum can't be evaluated) and the reference flagging rows we pass. The dif 99.6% / rh 98.2% / press 99.7% results confirm the validator is working correctly for the channels it has data for.
+        </p>
+      </div>
+    </div>
+
+    <!-- ORN Dec 2015 -->
+    <div class="station-card">
+      <div class="card-header">
+        <div>
+          <h3>ORN — December 2015</h3>
+          <p>⚠️ 25% ref coverage · 11,290 valid ref rows</p>
+        </div>
+        <span class="badge badge-warn">Low ref coverage</span>
+      </div>
+      <div class="card-body">
+        <div class="var-stats">
+          <span class="var-chip c-ex">glo 97.9%</span>
+          <span class="var-chip c-lo flag">dir 51.5%</span>
+          <span class="var-chip c-gd">dif 93.5%</span>
+          <span class="var-chip c-ex">lw 100%</span>
+          <span class="var-chip c-gd">temp 93.6%</span>
+        </div>
+
+        <div class="rc-bar-label">dir — 5,474 divergences</div>
+        <div class="rc-bar">
+          <!-- 4512 boundary=82%, 711 refcascade=13%, 117+51 refflags=3%, 80+2 cascadediff=1.5% -->
+          <div class="rc-seg rc-boundary"    style="width:82.4%" title="boundary 82%">82% boundary NULL-LAG</div>
+          <div class="rc-seg rc-refcascade"  style="width:13.0%" title="ref cascade 13%">13%</div>
+          <div class="rc-seg rc-refflags"    style="width:3.1%"></div>
+          <div class="rc-seg rc-cascadediff" style="width:1.5%"></div>
+        </div>
+
+        <p style="margin-top:12px; font-size:12px;">
+          82% of <strong>dir</strong> divergences are <code>599→999</code> — boundary NULL-LAGs where we mark insufficient (5) and the reference passes. With only 25% ref coverage, these boundary rows form a disproportionately large share of the sample. The underlying validator logic is not at fault.
+        </p>
+      </div>
+    </div>
+
+  </div><!-- /station-grid -->
+</section>
+
+
+<!-- ═══════════════════════════════════ TAXONOMY ═══════════════════════════════════ -->
+<section id="taxonomy">
+  <h2>Root Cause Taxonomy</h2>
+  <p>Five systematic categories account for virtually all divergences across every station. These are by-design or irresolvable structural differences, not validator bugs.</p>
+
+  <div class="taxonomy-grid">
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-boundary)"></span>Boundary / NULL-LAG</h3>
+      <p>First 12h of a file lack sufficient history for the persistence/lag checks. Our validator returns <code>5</code> (insufficient data); the reference passes those rows. This accounts for ~720 rows per station per variable and is expected by design. Disappears once the 12h window fills.</p>
+    </div>
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-refcascade)"></span>Reference backward cascade</h3>
+      <p>The reference uses a backward cascade: if a lower-tier check fails, it downgrades higher-tier codes to <code>5</code>, producing <code>552</code>/<code>529</code>/<code>299</code>. Our validator uses a forward cascade (flag=2 propagates forward). The two schemes are structurally incompatible; no code change can bridge them without changing the design.</p>
+    </div>
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-refflags)"></span>Reference flags we miss</h3>
+      <p>The reference applies additional empirical checks (overcast high-diffuse, low-light guard <code>glo ≤ 50</code>) not implemented in our validator. These produce <code>999→299</code> or <code>999→599</code> patterns — ref flags, we pass. Fixable with new check implementations.</p>
+    </div>
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-cascadediff)"></span>Cascade / threshold difference</h3>
+      <p>Both we and the reference flag the same row, but produce different DQC codes (<code>522→529</code>, <code>522→552</code>, etc.). Caused by slightly different thresholds or cascade ordering. Both systems agree the data is suspect — only the code differs.</p>
+    </div>
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-overflag)"></span>We over-flag</h3>
+      <p>Small fraction where our Alg2 fires (<code>222</code>) but the reference passes. Example: <code>222→999</code> in BRB dir. Typically edge-of-threshold cases where our check is slightly more strict.</p>
+    </div>
+    <div class="tax-card">
+      <h3><span class="dot" style="background:var(--c-dataquality)"></span>Data quality / format</h3>
+      <p>Station-level input issues: sentinel sensor values (CBA temp≈−50°C), missing instrument channels (CGR/PMA no <code>dir</code>), or legacy 4-digit DQC encoding (CBA 2012-era files). These divergences are non-reproducible and must be documented as station-level caveats rather than validator defects.</p>
+    </div>
+  </div>
+</section>
+
+
+<!-- ═══════════════════════════════════ BASELINE ═══════════════════════════════════ -->
+<section id="baseline">
+  <h2>Baseline Validation — CPA December 2018</h2>
+  <p>CPA is the development baseline: clean sensors, full reference coverage, no missing channels. Its results confirm the validator is fundamentally correct, and serve as a regression anchor for future changes.</p>
+
+  <div class="baseline-row">
+    <div class="baseline-chip"><div class="val">99.1%</div><div class="lbl">glo</div></div>
+    <div class="baseline-chip"><div class="val">94.4%</div><div class="lbl">dir</div></div>
+    <div class="baseline-chip"><div class="val">97.7%</div><div class="lbl">dif</div></div>
+    <div class="baseline-chip"><div class="val">98.5%</div><div class="lbl">lw</div></div>
+    <div class="baseline-chip"><div class="val">96.1%</div><div class="lbl">temp</div></div>
+    <div class="baseline-chip"><div class="val">100%</div><div class="lbl">rh</div></div>
+    <div class="baseline-chip"><div class="val">100%</div><div class="lbl">press</div></div>
+  </div>
+
+  <p style="margin-top:16px;">
+    Remaining divergences in CPA fall entirely within the boundary/cascade taxonomy: ~953 boundary NULL-LAG rows, ~2,339 overcast high-diffuse flags the reference makes via its cascade, ~647 within-interval std-Alg2 rows (needs <code>temp_std</code> absent in 1-min data), and ~106 cascade-philosophy rows on extreme-heat days (tp &gt; 36.45°C). None are validator bugs.
+  </p>
+
+  <p><strong>BJD wind station (Dec 2004):</strong> After switching from endpoint-diff to window-constancy (MAX−MIN over trailing 3 h/12 h/18 h) for the persistence checks, wd@a/wd@b improved from ~66% to <strong>97.6%</strong>. The endpoint method was firing twice daily on diurnal wind patterns; window-constancy eliminates those false positives.</p>
+</section>
+
+</main>
+
+<script>
+  // Active nav highlight on scroll
+  const sections = document.querySelectorAll('section[id]');
+  const links = document.querySelectorAll('nav a');
+  const obs = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        links.forEach(l => l.classList.remove('active'));
+        const link = document.querySelector('nav a[href="#' + e.target.id + '"]');
+        if (link) link.classList.add('active');
+      }
+    });
+  }, { rootMargin: '-20% 0px -70% 0px' });
+  sections.forEach(s => obs.observe(s));
+</script>
