@@ -80,10 +80,40 @@ O `transform_climatology.py` aplica estas margens:
 
 | Limite | Cálculo |
 |---|---|
-| `tp_min`, `press_min` | valor × 0,8 |
+| `tp_min` | valor × 0,8, exceto nas 15 estações mais frias (abaixo) |
+| `press_min` | valor × 0,8 |
 | `tp_max` | valor × 1,35 |
 | `press_max` | valor × 1,2 |
 | `rain_max` | igual a `prec_cum` |
+
+### Temperatura mínima das estações mais frias
+
+No Sul e em São Paulo, a climatologia com margem (10 a 14 °C) reprovaria noites normais de
+inverno. Nessas estações, o `tp_min` é o dobro do recorde de frio da referência, sempre com
+sinal negativo (`−2 × |recorde|`): um recorde de 1,6 °C dá −3,2 °C.
+
+| Estações | Referência | Recorde (°C) | `tp_min` (°C) |
+|---|---|---:|---:|
+| `SMS` | Santa Maria | −2,6 | −5,2 |
+| `SBR` | Torres | 1,6 | −3,2 |
+| `FLN`, `SPK` | Florianópolis | 1,3 | −2,6 |
+| `CHP` | Chapecó | −4,4 | −8,8 |
+| `JOI` | Indaial | −3,4 | −6,8 |
+| `CTB`, `CTS` | Curitiba | −5,2 | −10,4 |
+| `CMS`, `MDS` | Campo Mourão | −7,1 | −14,2 |
+| `ORN`, `ORN*` | Londrina | −3,5 | −7,0 |
+| `LEB` | sem recorde encontrado | — | −20 |
+| `CPN` | sem recorde encontrado | — | −15 |
+| `CPA` | sem recorde encontrado | — | −10 |
+
+Fonte dos recordes: Embrapa, temperatura mínima absoluta de 1961 a 1990
+([PR](https://agromet.cpact.embrapa.br/tab/temp_min_absoluta_7_12_PR.pdf),
+[SC](https://agromet.cpact.embrapa.br/tab/temp_min_absoluta_7_12_SC.pdf) e
+[RS](https://agromet.cpact.embrapa.br/tab/temp_min_absoluta_7_12_RS.pdf)). Os valores de `LEB`,
+`CPN` e `CPA` foram definidos pela equipe. Tudo isso está em `RECORD_LOW` e `COLD_TP_MIN`, no
+`transform_climatology.py`.
+
+### Atualização
 
 Para mudar uma margem, altere o script e rode, na raiz do projeto:
 

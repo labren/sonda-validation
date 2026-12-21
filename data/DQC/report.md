@@ -642,3 +642,9 @@ What changes is data not seen in these months: a direct sensor that reads zero u
 | Alg1 of every variable | Missing limit (station not in the normals file) → 9 | 5; a value beyond the other limit still fails |
 
 For the same reason, dir and dif Alg3 give 5 when the position of the sun is missing. Agreement with INPE does not change: in the 8 ED months, glo and dir never come without dif, nor lw without temperature.
+
+## Run 15 — minimum temperature of the coldest stations (2026-12-21)
+
+**Change** (`transform_climatology.py`): in the 15 stations of the South and São Paulo, `tp_min` is −2 × |record|, where record is the lowest temperature measured at the reference station (Embrapa, 1961–1990): from −2.6 °C (FLN, SPK) to −14.2 °C (CMS, MDS). LEB (−20), CPN (−15) and CPA (−10) have no record in that source; the values are a user decision. The other stations keep the climatology × 0.8.
+
+The old limits of those stations were 10–14 °C, 11 to 19 °C above temperatures that have occurred, and would fail ordinary winter nights; the reference months, all December or January, could not show it. No code changes in the 9 station-months, CPA and ORN included.

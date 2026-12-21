@@ -64,13 +64,22 @@ arquivos ED ou com um parquet meteorológico.
 
 ## F-003 — Margens das normais climáticas
 
-**Status:** aberto (registrado em 2026-12-21).
+**Status:** temperatura e pressão resolvidas em 2026-12-21; chuva em aberto.
 
 O `INPESONDA_normais.csv`, removido por ter valores iguais para todas as estações,
 trazia a anotação "usar climatologia mais delta 20% temp e 10% pressao, prec mantém
-climatologia". O `transform_climatology.py` usa 20% na pressão e 35% em `tp_max`
-(Run 7, Issue 7).
+climatologia". As margens foram medidas contra o INPE nos 8 meses de arquivos ED:
 
-- [ ] Confirmar as margens de temperatura e pressão.
-- [ ] Rever `rain_max`: é o acumulado anual, mas o Alg1 da chuva o compara com cada
-      leitura de 10 min, então o limite superior nunca reprova.
+- [x] `tp_max`: fica em × 1,35 (99,98% igual ao INPE no Alg1). Com × 1,2, reprovaria 3.463
+      leituras que o INPE aprova.
+- [x] Pressão: fica em ± 20% (100% igual). A tabela traz a pressão ao nível do mar; com 10%,
+      `CTB`, `BRB`, `LEB` e `TRI` ficariam abaixo do mínimo com tempo normal.
+- [x] `tp_min`: −2 × |recorde de frio| nas estações mais frias, climatologia × 0,8 nas demais
+      (Run 15). `LEB`, `CPN` e `CPA` têm valor definido pela equipe, por falta do recorde.
+
+Falta a chuva, para perguntar ao INPE:
+
+- [ ] `rain_max` é o acumulado anual, mas o Alg1 o compara com cada leitura de 10 min, então o
+      limite superior nunca reprova.
+- [ ] Alg2 (mais de 25 mm em 1 h): 340 registros nesses meses, todos aprovados pelo INPE.
+- [ ] Alg3 (mais de 100 mm em 24 h): 970 registros, 969 aprovados pelo INPE.
