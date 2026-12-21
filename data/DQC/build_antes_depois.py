@@ -5,8 +5,9 @@ Before/after deck for the DQC corrections — same slides as Analise_001.pdf.
 (frozen snapshot) with its original bug reinserted (calc_mu0_azs returned the solar
 compass azimuth as `azs`). "Depois" is the current core/sonda_validator.py: azs = solar
 zenith, INPE flag convention (5 after the first failure), dir Alg3 as documented
-(±50 W/m², Run 10), gap-aware temp Alg2/Alg3 (Run 11) and the 70% coverage rule
-for temp and press Alg2 (Run 12) — see data/DQC/report.md.
+(±50 W/m², Run 10) and without low-light exceptions (Run 13), gap-aware temp Alg2/Alg3
+(Run 11), the 70% coverage rule for temp and press Alg2 (Run 12), missing values as 5
+(Run 14) and the new minimum temperatures (Run 15) — see data/DQC/report.md.
 Every analysis slide of reports/Analise_001.pdf is emitted twice, ANTES then DEPOIS,
 both with their figures regenerated in the original's style, size and position.
 Methodology and separator slides are kept once; the two console screenshots of the
@@ -55,8 +56,8 @@ import legacy_validator_analise001 as legacy  # noqa: E402
 from analyze_divergences import solar_zenith  # noqa: E402
 
 ORIG_PDF = os.path.join(SCRIPT_DIR, "reports", "Analise_001.pdf")
-OUT_PDF = os.path.join(SCRIPT_DIR, "reports", "Analise_001_antes_depois_run12.pdf")
-FIG_DIR = os.path.join(SCRIPT_DIR, "reports", "antes_depois_run12")
+OUT_PDF = os.path.join(SCRIPT_DIR, "reports", "Analise_001_antes_depois_run15.pdf")
+FIG_DIR = os.path.join(SCRIPT_DIR, "reports", "antes_depois_run15")
 
 STATIONS = ["BRB1801ED", "ORN1512ED", "CGR1512ED", "PMA1512ED"]
 STATION_PAGES = {

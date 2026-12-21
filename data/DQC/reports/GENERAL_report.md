@@ -1,6 +1,6 @@
 # General DQC Qualification Report
 
-Generated 2026-12-02. 9 station-months qualified.
+Generated 2026-12-21. 9 station-months qualified.
 
 ## ED stations — match-% matrix (station × variable)
 
