@@ -1,5 +1,5 @@
 """
-Unit tests for core.sondaValidator.dqc_code — the SQL builder for the 3-char
+Unit tests for core.dqc.dqc_code — the SQL builder for the 3-char
 DQC string  Alg3 | Alg2 | Alg1  (Alg k = k-th digit from the RIGHT).
 
 Convention (INPE reference files):
@@ -14,7 +14,7 @@ import itertools
 
 import pytest
 
-from core.sondaValidator import dqc_code
+from core.dqc import dqc_code
 
 
 def _eval(con, r1, r2=None, r3=None):

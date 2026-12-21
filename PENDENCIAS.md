@@ -7,7 +7,9 @@ falta confirmar e a correção proposta.
 
 ## F-002 — Consolidação solar + meteo não grava os CSVs de produção
 
-**Status:** aberto, não corrigido (registrado em 2026-10-21).
+**Status:** corrigido em 2026-12-21 (registrado em 2026-10-21). As colunas saem das
+tabelas validadas, os erros são propagados e `tests/test_pipeline.py` cobre o caso.
+O texto abaixo descreve o código anterior à correção.
 **Origem:** revisão `data-deploy-reviewer` do Run 8 (`data/DQC/report.md`), achado F-002, severidade Major.
 **Anterior ao Run 8:** o problema já existia no commit `50c44ed`.
 
@@ -57,3 +59,18 @@ arquivos ED ou com um parquet meteorológico.
 3. Teste de ponta a ponta: `rodar_validacao` sobre um parquet mínimo com colunas
    solares e meteorológicas; checar que `final_consolidated` existe e que ao menos um
    CSV é gravado.
+
+---
+
+## F-003 — Margens das normais climáticas
+
+**Status:** aberto (registrado em 2026-12-21).
+
+O `INPESONDA_normais.csv`, removido por ter valores iguais para todas as estações,
+trazia a anotação "usar climatologia mais delta 20% temp e 10% pressao, prec mantém
+climatologia". O `transform_climatology.py` usa 20% na pressão e 35% em `tp_max`
+(Run 7, Issue 7).
+
+- [ ] Confirmar as margens de temperatura e pressão.
+- [ ] Rever `rain_max`: é o acumulado anual, mas o Alg1 da chuva o compara com cada
+      leitura de 10 min, então o limite superior nunca reprova.

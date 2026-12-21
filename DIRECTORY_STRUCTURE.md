@@ -16,7 +16,7 @@ sonda-validation/
 │   │   └── Solarimetrica-001.parquet  # Main input parquet file
 │   ├── metadata/                   # Metadata files
 │   │   ├── INPESONDA_stations.csv # Station metadata (lat, lon)
-│   │   └── INPESONDA_normais.csv  # Climate normals
+│   │   └── INPESONDA_normais_climatology.csv  # Climate normals
 │   └── output/                     # Output directory
 │       └── [station_name]/         # Per-station output folders
 │           └── solar_validated_[station]_[YYYY-MM].csv
@@ -29,7 +29,7 @@ sonda-validation/
 ### Input Data
 - **Main data file**: `data/raw/Solarimetrica-001.parquet`
 - **Station metadata**: `data/metadata/INPESONDA_stations.csv`
-- **Climate normals**: `data/metadata/INPESONDA_normais.csv`
+- **Climate normals**: `data/metadata/INPESONDA_normais_climatology.csv`
 
 ### Output Data
 - **Validated data**: `data/output/[STATION_NAME]/solar_validated_[STATION]_[YYYY-MM].csv`
