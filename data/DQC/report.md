@@ -649,4 +649,4 @@ For the same reason, dir and dif Alg3 give 5 when the position of the sun is mis
 
 The old limits of those stations were 10–14 °C, 11 to 19 °C above temperatures that have occurred, and would fail ordinary winter nights; the reference months, all December or January, could not show it. No code changes in the 9 station-months, CPA and ORN included.
 
-**Regenerated outputs** (Runs 13–15 together): the 9 `divergences_{STEM}.csv`, `reports/divergencias_motivos.csv` and the station reports came out identical to Run 12, and so did the before/after deck (page text and all 84 figures). The deck of Run 12 therefore still describes the current code, and the Run 15 copy is not versioned; `build_antes_depois.py` writes it to `reports/Analise_001_antes_depois_run15.pdf`.
+**Regenerated outputs** (Runs 13–15 together): the 9 `divergences_{STEM}.csv`, `reports/divergencias_motivos.csv` and the station reports came out identical to Run 12, and so did the before/after deck (page text and all 84 figures). Outputs of the current code: `reports/Analise_001_antes_depois_run15.pdf` and `reports/antes_depois_run15/`, written by `build_antes_depois.py`.
