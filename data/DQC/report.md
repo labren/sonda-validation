@@ -615,3 +615,30 @@ Outputs: `reports/Analise_001_antes_depois_run12.pdf`, `reports/antes_depois_run
 - `fetch_sonda.download_station` writes `stations/{STEM}/`, the layout `batch_qualify.py` reads; an archive without `_DQC` is now `partial` and the CLI exits non-zero.
 - `matplotlib` and `pymupdf` are in the `analysis` extra: `uv run --extra analysis python data/DQC/build_antes_depois.py`.
 - README's DQC section rewritten from the current code.
+
+## Run 13 — dir Alg3 without the low-light exceptions (2026-12-21)
+
+**Change** (`SolarimetricValidator._direct`): the conditions `dir_avg <= 0 → 9` and `glo_avg < 50 → 9` were removed, after a reviewer reported them as errors: they passed a reading without testing it. The closure test (±50 W/m²) now runs in those cases too, and a missing `dif_avg` gives 5 at any time (Run 8 wrote 9 at night).
+
+At night the test passes by itself, because glo, dif and dir·μ0 are all close to zero. Measured on the 141 806 records with an INPE reference for dir, 78 421 of them with `dir <= 0` or `glo < 50`:
+
+| Alternative for these records | Agreement with INPE (3-digit code) |
+|---|---|
+| 9 without testing (before) | 95.05% |
+| test them (now) | 95.05%, no code changed |
+| 5 (not evaluated) | 43.08% |
+
+What changes is data not seen in these months: a direct sensor that reads zero under strong sun, or a strong direct with almost no global, now fails (`299`). The condition `glo < −2` or `dif < −2 → 5` stays: INPE writes `599` in 2 601 of those 2 607 records.
+
+## Run 14 — a missing value is not a zero (2026-12-21)
+
+**Change:** `NULL` in anything a test needs now gives 5. Zero is a measurement and is tested, as before. Four rules did not follow this:
+
+| Rule | With the value missing, before | Now |
+|---|---|---|
+| glo Alg3 (`add_sa_sum`) | Missing `dif_avg` counted as zero in `Sum`, so a good glo could fail (`299`) | `Sum` is null → 5 |
+| lw Alg3 | Missing `tp_sfc` → 9 | 5 |
+| rain Alg2 and Alg3 | Missing reading judged by the rest of the window | 5 |
+| Alg1 of every variable | Missing limit (station not in the normals file) → 9 | 5; a value beyond the other limit still fails |
+
+For the same reason, dir and dif Alg3 give 5 when the position of the sun is missing. Agreement with INPE does not change: in the 8 ED months, glo and dir never come without dif, nor lw without temperature.

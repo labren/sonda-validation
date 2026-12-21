@@ -10,6 +10,7 @@ Convention (INPE reference files):
 
 The SQL is executed in DuckDB (the production engine) against literal flags.
 """
+
 import itertools
 
 import pytest
@@ -38,24 +39,26 @@ def _reference(flags):
 
 
 class TestDqcCodeThreeAlgorithms:
-
     # Hand-written table: first failure position × later algorithm outcome.
-    @pytest.mark.parametrize("r1, r2, r3, expected", [
-        (9, 9, 9, "999"),   # nothing fails
-        (2, 9, 9, "552"),   # Alg1 fails → Alg2, Alg3 not evaluated
-        (2, 2, 2, "552"),   # later fails are hidden too
-        (2, 5, 5, "552"),
-        (9, 2, 9, "529"),   # Alg2 fails → Alg3 not evaluated
-        (9, 2, 2, "529"),
-        (9, 9, 2, "299"),   # Alg3 fails — last algorithm, nothing to hide
-        (5, 9, 9, "995"),   # 5 never propagates
-        (9, 5, 9, "959"),
-        (9, 9, 5, "599"),
-        (5, 5, 5, "555"),
-        (5, 2, 9, "525"),   # Alg1 missing does not stop Alg2's failure from hiding Alg3
-        (5, 9, 2, "295"),
-        (9, 5, 2, "259"),   # Alg2 missing, Alg3 still evaluated
-    ])
+    @pytest.mark.parametrize(
+        "r1, r2, r3, expected",
+        [
+            (9, 9, 9, "999"),  # nothing fails
+            (2, 9, 9, "552"),  # Alg1 fails → Alg2, Alg3 not evaluated
+            (2, 2, 2, "552"),  # later fails are hidden too
+            (2, 5, 5, "552"),
+            (9, 2, 9, "529"),  # Alg2 fails → Alg3 not evaluated
+            (9, 2, 2, "529"),
+            (9, 9, 2, "299"),  # Alg3 fails — last algorithm, nothing to hide
+            (5, 9, 9, "995"),  # 5 never propagates
+            (9, 5, 9, "959"),
+            (9, 9, 5, "599"),
+            (5, 5, 5, "555"),
+            (5, 2, 9, "525"),  # Alg1 missing does not stop Alg2's failure from hiding Alg3
+            (5, 9, 2, "295"),
+            (9, 5, 2, "259"),  # Alg2 missing, Alg3 still evaluated
+        ],
+    )
     def test_hand_computed_codes(self, con, r1, r2, r3, expected):
         assert _eval(con, r1, r2, r3) == expected
 
@@ -71,24 +74,30 @@ class TestDqcCodeThreeAlgorithms:
 class TestDqcCodePlaceholders:
     """'0' placeholders (algorithm not implemented) become 5 only after a failure."""
 
-    @pytest.mark.parametrize("r1, expected", [
-        (9, "009"),   # rh pass
-        (5, "005"),   # missing does not trigger the "not evaluated" rule
-        (2, "552"),   # rh fail → both placeholders written 5
-    ])
+    @pytest.mark.parametrize(
+        "r1, expected",
+        [
+            (9, "009"),  # rh pass
+            (5, "005"),  # missing does not trigger the "not evaluated" rule
+            (2, "552"),  # rh fail → both placeholders written 5
+        ],
+    )
     def test_single_algorithm(self, con, r1, expected):
         assert _eval(con, r1) == expected
 
-    @pytest.mark.parametrize("r1, r2, expected", [
-        (9, 9, "099"),   # press / par / lux pass
-        (2, 9, "552"),   # Alg1 fail
-        (2, 5, "552"),
-        (9, 2, "529"),   # Alg2 fail → placeholder becomes 5
-        (5, 2, "525"),
-        (9, 5, "059"),   # 5 does not touch the placeholder
-        (5, 9, "095"),
-        (5, 5, "055"),
-    ])
+    @pytest.mark.parametrize(
+        "r1, r2, expected",
+        [
+            (9, 9, "099"),  # press / par / lux pass
+            (2, 9, "552"),  # Alg1 fail
+            (2, 5, "552"),
+            (9, 2, "529"),  # Alg2 fail → placeholder becomes 5
+            (5, 2, "525"),
+            (9, 5, "059"),  # 5 does not touch the placeholder
+            (5, 9, "095"),
+            (5, 5, "055"),
+        ],
+    )
     def test_two_algorithms(self, con, r1, r2, expected):
         assert _eval(con, r1, r2) == expected
 

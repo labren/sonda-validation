@@ -29,8 +29,7 @@ analysis = [
 ]
 dev = [
     "pytest>=7.0.0",
-    "black>=23.0.0",
-    "flake8>=6.0.0"
+    "ruff>=0.17",
 ]
 
 [build-system]
@@ -39,3 +38,30 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["core"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 99                # PEP 8: up to 99 when the team agrees
+extend-exclude = [
+    "data/DQC/legacy_validator_analise001.py",  # frozen snapshot, kept as it was
+    "*.md",
+]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",              # PEP 8 style and unused/undefined names
+    "I",                        # PEP 8 import order
+    "N",                        # PEP 8 naming
+    "D",                        # PEP 257 docstrings
+    "ANN",                      # PEP 484 type hints
+    "UP",                       # current syntax (PEP 585, 604, 695...)
+    "RUF100",                   # noqa comments that are no longer needed
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+# test names and comments already describe them; the notebook is exploratory
+"tests/*" = ["ANN", "D"]
+"*.ipynb" = ["ANN", "D"]

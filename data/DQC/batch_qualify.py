@@ -1,5 +1,4 @@
-"""
-Batch DQC qualification across every station in data/DQC/stations/.
+"""Batch DQC qualification across every station in data/DQC/stations/.
 
 For each station-month folder ({STA}{YY}{MM}{ED|WD}/ with an input csv + _DQC csv):
   - runs the validator (ED: solar+meteo @1-min; WD: meteo-only @10-min, per height),
@@ -12,14 +11,15 @@ ws/wd/temp); 3-digit and 4-digit DQC codes (compared on the last 3 digits); N/A 
 N/S as missing. Reuses compare_dqc.prepare_input / column defs and the core
 validators. Run with the venv python:  .venv/bin/python data/DQC/batch_qualify.py
 """
-import os
-import sys
+
 import glob
+import os
 import re
-from datetime import datetime, timedelta
+import sys
+from datetime import datetime
+from typing import Any
 
 import duckdb
-import numpy as np
 import pandas as pd
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -27,38 +27,61 @@ PROJECT_DIR = os.path.join(SCRIPT_DIR, "..", "..")
 sys.path.insert(0, PROJECT_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 
-from core.sondaValidator import MeteoValidator          # noqa: E402
-import compare_dqc as C                                  # noqa: E402
+import compare_dqc as cdqc  # noqa: E402
+
+from core.sonda_validator import MeteoValidator  # noqa: E402
 
 STATIONS_DIR = os.path.join(SCRIPT_DIR, "stations")
 REPORTS_DIR = os.path.join(SCRIPT_DIR, "reports")
 
 # ── column layouts ──────────────────────────────────────────────────────────────
-ED_COLS = C.ED_COLS                                      # 16-col (new)
-DQC_COLS = C.DQC_REF_COLS
+ED_COLS = cdqc.ED_COLS  # 16-col (new)
+DQC_COLS = cdqc.DQC_REF_COLS
 # WD (anemometric): 2 heights, each (ws, wd, temp); datetm dropped on load.
-WD_COLS = ["id", "year", "day", "min",
-           "ws_a", "wd_a", "tp_a", "ws_b", "wd_b", "tp_b"]
-WD_DQC_COLS = ["id", "year", "day", "min",
-               "ws_a_dqc", "wd_a_dqc", "tp_a_dqc",
-               "ws_b_dqc", "wd_b_dqc", "tp_b_dqc"]
+WD_COLS = ["id", "year", "day", "min", "ws_a", "wd_a", "tp_a", "ws_b", "wd_b", "tp_b"]
+WD_DQC_COLS = [
+    "id",
+    "year",
+    "day",
+    "min",
+    "ws_a_dqc",
+    "wd_a_dqc",
+    "tp_a_dqc",
+    "ws_b_dqc",
+    "wd_b_dqc",
+    "tp_b_dqc",
+]
 
-ED_VARS = C.COMPARE_VARS                                 # 7 solar+meteo variables
+ED_VARS = cdqc.COMPARE_VARS  # 7 solar+meteo variables
 WD_HEIGHTS = ["a", "b"]
 
 # Raw input columns carried into the divergence csv for context (when present).
-CONTEXT_COLS = ["glo_avg", "dir_avg", "dif_avg", "lw_avg", "temp_avg", "press_avg",
-                "ws_avg", "wd_avg"]
+CONTEXT_COLS = [
+    "glo_avg",
+    "dir_avg",
+    "dif_avg",
+    "lw_avg",
+    "temp_avg",
+    "press_avg",
+    "ws_avg",
+    "wd_avg",
+]
 
 
 # ── loading / normalization ─────────────────────────────────────────────────────
-def load_raw(path):
+def load_raw(path: str) -> pd.DataFrame:
     """Semicolon csv, no header, strings; N/S and N/A -> NaN."""
-    return pd.read_csv(path, sep=";", header=None, dtype=str,
-                       na_values=["N/S", "N/A", "N/A ", " N/A"], skipinitialspace=True)
+    return pd.read_csv(
+        path,
+        sep=";",
+        header=None,
+        dtype=str,
+        na_values=["N/S", "N/A", "N/A ", " N/A"],
+        skipinitialspace=True,
+    )
 
 
-def _drop_datetm(raw):
+def _drop_datetm(raw: pd.DataFrame) -> pd.DataFrame:
     """Old layouts carry a 'datetm' string at position 3 (after id,year,day)."""
     if raw.shape[1] >= 17:
         return raw.drop(columns=3)
@@ -68,7 +91,7 @@ def _drop_datetm(raw):
     return raw
 
 
-def norm3(x):
+def norm3(x: object) -> object:
     """Normalize a DQC token to its last 3 digits (0599->599); pass NaN/non-digit."""
     if pd.isna(x):
         return x
@@ -76,13 +99,15 @@ def norm3(x):
     return s[-3:] if s.isdigit() else s
 
 
-def load_ed_input(path):
+def load_ed_input(path: str) -> pd.DataFrame:
+    """Load the ED input, old or new layout."""
     raw = _drop_datetm(load_raw(path)).iloc[:, :16].copy()
     raw.columns = ED_COLS
     return raw
 
 
-def load_ed_ref(path):
+def load_ed_ref(path: str) -> pd.DataFrame:
+    """Load the ED reference with its codes cut to 3 digits."""
     raw = _drop_datetm(load_raw(path)).iloc[:, :16].copy()
     raw.columns = DQC_COLS
     for c in [x for x in DQC_COLS if x.endswith("_dqc")]:
@@ -90,28 +115,31 @@ def load_ed_ref(path):
     return raw
 
 
-def load_wd(path, names):
-    raw = _drop_datetm(load_raw(path)).iloc[:, :len(names)].copy()
+def load_wd(path: str, names: list[str]) -> pd.DataFrame:
+    """Load a WD csv (input or reference)."""
+    raw = _drop_datetm(load_raw(path)).iloc[:, : len(names)].copy()
     raw.columns = names
     return raw
 
 
 # ── validation runners ──────────────────────────────────────────────────────────
-def run_ed(df_raw, acronym):
+def run_ed(df_raw: pd.DataFrame, acronym: str) -> pd.DataFrame:
     """ED: reuse the single-station pipeline (solar+meteo, freq_min=1)."""
-    df_input = C.prepare_input(df_raw, acronym)
-    return C.run_validation(df_input)
+    df_input = cdqc.prepare_input(df_raw, acronym)
+    return cdqc.run_validation(df_input)
 
 
-def _station_meta(acronym):
-    st = pd.read_csv(C.STATIONS_CSV)
+def _station_meta(acronym: str) -> tuple[pd.Series, pd.Series]:
+    st = pd.read_csv(cdqc.STATIONS_CSV)
     row = st[st["station"].str.upper() == acronym.upper()].iloc[0]
-    nm = pd.read_csv(C.NORMAIS_CSV, sep=";")
+    nm = pd.read_csv(cdqc.NORMAIS_CSV, sep=";")
     nrow = nm[nm["acronym"].str.upper() == acronym.upper()].iloc[0]
     return row, nrow
 
 
-def run_wd_height(df_raw, acronym, height, freq_min=10):
+def run_wd_height(
+    df_raw: pd.DataFrame, acronym: str, height: str, freq_min: int = 10
+) -> pd.DataFrame:
     """WD: meteo-only for one height. Maps ws_{h}/wd_{h}/tp_{h} -> ws10/wd10/tp_sfc."""
     _, nrow = _station_meta(acronym)
     df = pd.DataFrame()
@@ -122,7 +150,7 @@ def run_wd_height(df_raw, acronym, height, freq_min=10):
     df["wd10_avg"] = pd.to_numeric(df_raw[f"wd_{height}"], errors="coerce")
     df["tp_sfc"] = pd.to_numeric(df_raw[f"tp_{height}"], errors="coerce")
     df["acronym"] = acronym.upper()
-    df["timestamp"] = df.apply(C.build_timestamp, axis=1)
+    df["timestamp"] = df.apply(cdqc.build_timestamp, axis=1)
     df["tp_min"] = float(nrow["tp_min"]) if pd.notna(nrow["tp_min"]) else None
     df["tp_max"] = float(nrow["tp_max"]) if pd.notna(nrow["tp_max"]) else None
 
@@ -135,26 +163,33 @@ def run_wd_height(df_raw, acronym, height, freq_min=10):
 
 
 # ── comparison helpers ──────────────────────────────────────────────────────────
-def add_ts(df):
+def add_ts(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy with the timestamp in the ts column."""
     df = df.copy()
-    df["ts"] = df.apply(C.build_timestamp, axis=1)
+    df["ts"] = df.apply(cdqc.build_timestamp, axis=1)
     return df
 
 
-def compare_frames(df_our, df_ref, pairs):
-    """pairs: list of (our_col, ref_col). Returns merged frame on timestamp + a
-    per-variable stats dict. df_our must carry a 'timestamp' column; df_ref rows are
-    keyed by (year,day,min) -> timestamp."""
+def compare_frames(
+    df_our: pd.DataFrame, df_ref: pd.DataFrame, pairs: list[tuple[str, str]]
+) -> tuple[pd.DataFrame, dict[str, dict[str, Any]]]:
+    """Merge ours and the reference on timestamp; return the frame and stats per variable.
+
+    pairs: list of (our_col, ref_col). df_our must carry a 'timestamp' column; df_ref rows are
+    keyed by (year,day,min) -> timestamp.
+    """
     our = df_our.copy()
     our["ts"] = pd.to_datetime(our["timestamp"])
     ref = add_ts(df_ref)
     ref["ts"] = pd.to_datetime(ref["ts"])
 
-    keep_our = ["ts"] + [o for o, _ in pairs if o in our.columns] + \
-               [c for c in CONTEXT_COLS if c in our.columns]
+    keep_our = (
+        ["ts"]
+        + [o for o, _ in pairs if o in our.columns]
+        + [c for c in CONTEXT_COLS if c in our.columns]
+    )
     keep_ref = ["ts"] + [r for _, r in pairs if r in ref.columns]
-    merged = pd.merge(our[keep_our], ref[keep_ref], on="ts",
-                      suffixes=("_our", "_ref"))
+    merged = pd.merge(our[keep_our], ref[keep_ref], on="ts", suffixes=("_our", "_ref"))
 
     stats = {}
     for our_col, ref_col in pairs:
@@ -169,7 +204,7 @@ def compare_frames(df_our, df_ref, pairs):
         valid = r.notna() & ~r.isin(["nan", "<NA>", "None"])
         n = int(valid.sum())
         match = int((o[valid] == r[valid]).sum())
-        patterns = (o[valid][o[valid] != r[valid]] + "→" + r[valid][o[valid] != r[valid]])
+        patterns = o[valid][o[valid] != r[valid]] + "→" + r[valid][o[valid] != r[valid]]
         stats[our_col] = {
             "n": n,
             "match": match,
@@ -181,7 +216,7 @@ def compare_frames(df_our, df_ref, pairs):
     return merged, stats
 
 
-def classify(pattern):
+def classify(pattern: str) -> str:
     """Bucket a 'our→ref' DQC pattern into the CPA root-cause taxonomy."""
     our, ref = pattern.split("→")
     if ref == "999" and our != "999":
@@ -196,31 +231,54 @@ def classify(pattern):
 
 
 # ── per-station orchestration ────────────────────────────────────────────────────
-MONTHS = ["", "January", "February", "March", "April", "May", "June", "July",
-          "August", "September", "October", "November", "December"]
+MONTHS = [
+    "",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
 VAR_LABEL = {
-    "glo_avg_dqc": "glo", "dir_avg_dqc": "dir", "dif_avg_dqc": "dif",
-    "lw_avg_dqc": "lw", "temp_avg_dqc": "temp", "rh_avg_dqc": "rh",
+    "glo_avg_dqc": "glo",
+    "dir_avg_dqc": "dir",
+    "dif_avg_dqc": "dif",
+    "lw_avg_dqc": "lw",
+    "temp_avg_dqc": "temp",
+    "rh_avg_dqc": "rh",
     "press_avg_dqc": "press",
-    "ws_a_dqc": "ws@a", "wd_a_dqc": "wd@a", "tp_a_dqc": "temp@a",
-    "ws_b_dqc": "ws@b", "wd_b_dqc": "wd@b", "tp_b_dqc": "temp@b",
+    "ws_a_dqc": "ws@a",
+    "wd_a_dqc": "wd@a",
+    "tp_a_dqc": "temp@a",
+    "ws_b_dqc": "ws@b",
+    "wd_b_dqc": "wd@b",
+    "tp_b_dqc": "temp@b",
 }
 
 
-def parse_stem(stem):
+def parse_stem(stem: str) -> tuple[str, int, int, str]:
+    """Split a folder name into (acronym, year, month, type)."""
     m = re.match(r"([A-Z]+)(\d{2})(\d{2})(ED|WD)$", stem)
     acronym, yy, mm, typ = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
     year = 2000 + yy if yy < 50 else 1900 + yy
     return acronym, year, mm, typ
 
 
-def _resolve_cols(merged, our_col, ref_col):
+def _resolve_cols(merged: pd.DataFrame, our_col: str, ref_col: str) -> tuple[str, str]:
     oc = our_col if our_col in merged.columns else our_col + "_our"
     rc = ref_col if ref_col in merged.columns else ref_col + "_ref"
     return oc, rc
 
 
-def qualify_station(folder):
+def qualify_station(folder: str) -> dict[str, Any]:
+    """Validate one station-month and compare it with its reference."""
     stem = os.path.basename(folder)
     acronym, year, month, typ = parse_stem(stem)
     input_csv = os.path.join(folder, f"{stem}.csv")
@@ -241,25 +299,37 @@ def qualify_station(folder):
         for h in WD_HEIGHTS:
             out_h = run_wd_height(df_raw, acronym, h, freq_min=10)
             out_h = out_h[["timestamp", "ws_avg_dqc", "wd_avg_dqc", "temp_avg_dqc"]].rename(
-                columns={"ws_avg_dqc": f"ws_{h}_dqc", "wd_avg_dqc": f"wd_{h}_dqc",
-                         "temp_avg_dqc": f"tp_{h}_dqc"})
+                columns={
+                    "ws_avg_dqc": f"ws_{h}_dqc",
+                    "wd_avg_dqc": f"wd_{h}_dqc",
+                    "temp_avg_dqc": f"tp_{h}_dqc",
+                }
+            )
             our = out_h if our is None else our.merge(out_h, on="timestamp")
-        pairs = [(f"{v}_{h}_dqc", f"{v}_{h}_dqc")
-                 for h in WD_HEIGHTS for v in ["ws", "wd", "tp"]]
+        pairs = [(f"{v}_{h}_dqc", f"{v}_{h}_dqc") for h in WD_HEIGHTS for v in ["ws", "wd", "tp"]]
         merged, stats = compare_frames(our, ref, pairs)
         freq = "10-min"
 
     total_rows = int(merged.shape[0])
     coverage = max((s["n"] for s in stats.values()), default=0)
     return {
-        "stem": stem, "acronym": acronym, "year": year, "month": month,
-        "type": typ, "freq": freq, "rows": total_rows, "coverage": coverage,
-        "pairs": pairs, "merged": merged, "stats": stats,
+        "stem": stem,
+        "acronym": acronym,
+        "year": year,
+        "month": month,
+        "type": typ,
+        "freq": freq,
+        "rows": total_rows,
+        "coverage": coverage,
+        "pairs": pairs,
+        "merged": merged,
+        "stats": stats,
     }
 
 
 # ── outputs ──────────────────────────────────────────────────────────────────────
-def write_divergences(res):
+def write_divergences(res: dict[str, Any]) -> tuple[int, str]:
+    """Write the divergent rows; return their count and the csv path."""
     merged, pairs = res["merged"], res["pairs"]
     mask = pd.Series(False, index=merged.index)
     for our_col, ref_col in pairs:
@@ -280,72 +350,77 @@ def write_divergences(res):
     return len(divs), out
 
 
-def _fmt_pct(x):
+def _fmt_pct(x: float) -> str:
     return "n/a" if x != x else f"{x:.1f}%"
 
 
-def write_station_report(res):
+def write_station_report(res: dict[str, Any]) -> str:
+    """Write the Markdown report of one station-month; return its path."""
     s, stats, pairs = res, res["stats"], res["pairs"]
     lines = []
-    A = lines.append
-    A(f"# DQC Qualification Report — {s['stem']}\n")
-    A(f"**Station:** {s['acronym']}  ")
-    A(f"**Period:** {MONTHS[s['month']]} {s['year']}  ")
-    kind = ("ED — solarimetric" if s["type"] == "ED"
-            else "WD — anemometric (2 heights: a, b)")
-    A(f"**Type:** {kind}, {s['freq']} data  ")
+    add = lines.append
+    add(f"# DQC Qualification Report — {s['stem']}\n")
+    add(f"**Station:** {s['acronym']}  ")
+    add(f"**Period:** {MONTHS[s['month']]} {s['year']}  ")
+    kind = "ED — solarimetric" if s["type"] == "ED" else "WD — anemometric (2 heights: a, b)"
+    add(f"**Type:** {kind}, {s['freq']} data  ")
     cov = (100.0 * s["coverage"] / s["rows"]) if s["rows"] else 0.0
-    A(f"**Rows:** {s['rows']:,}  **Reference coverage:** {cov:.0f}% "
-      f"({s['coverage']:,} rows with a real DQC value)  ")
-    A(f"**Input:** `{s['stem']}.csv`  **Reference:** `{s['stem']}_DQC.csv`\n")
+    add(
+        f"**Rows:** {s['rows']:,}  **Reference coverage:** {cov:.0f}% "
+        f"({s['coverage']:,} rows with a real DQC value)  "
+    )
+    add(f"**Input:** `{s['stem']}.csv`  **Reference:** `{s['stem']}_DQC.csv`\n")
     if cov < 50:
-        A(f"> ⚠️ Low reference coverage ({cov:.0f}%) — match rates are computed on a "
-          f"small sample and should be read with caution.\n")
+        add(
+            f"> ⚠️ Low reference coverage ({cov:.0f}%) — match rates are computed on a "
+            f"small sample and should be read with caution.\n"
+        )
 
     # Match summary
-    A("## Match Summary\n")
-    A("| Variable | Match % | Valid rows | Divergences |")
-    A("|----------|--------:|-----------:|------------:|")
+    add("## Match Summary\n")
+    add("| Variable | Match % | Valid rows | Divergences |")
+    add("|----------|--------:|-----------:|------------:|")
     for our_col, _ in pairs:
         st = stats.get(our_col)
         if not st:
             continue
         label = VAR_LABEL.get(our_col, our_col)
-        A(f"| `{label}` | {_fmt_pct(st['pct'])} | {st['n']:,} "
-          f"| {int(st['patterns'].sum()):,} |")
-    A("")
+        add(f"| `{label}` | {_fmt_pct(st['pct'])} | {st['n']:,} | {int(st['patterns'].sum()):,} |")
+    add("")
 
     # Divergence breakdown
-    A("## Divergence Breakdown (top patterns)\n")
+    add("## Divergence Breakdown (top patterns)\n")
     for our_col, _ in pairs:
         st = stats.get(our_col)
         if not st or st["patterns"].empty:
             continue
         label = VAR_LABEL.get(our_col, our_col)
-        A(f"### `{label}` — {int(st['patterns'].sum()):,} divergences\n")
-        A("| our→ref | count | root-cause bucket |")
-        A("|---------|------:|-------------------|")
+        add(f"### `{label}` — {int(st['patterns'].sum()):,} divergences\n")
+        add("| our→ref | count | root-cause bucket |")
+        add("|---------|------:|-------------------|")
         for pat, cnt in st["patterns"].head(6).items():
-            A(f"| `{pat}` | {int(cnt):,} | {classify(pat)} |")
-        A("")
+            add(f"| `{pat}` | {int(cnt):,} | {classify(pat)} |")
+        add("")
 
     # Unique values
-    A("## Unique DQC Values (our vs reference)\n")
-    A("| Variable | Our | Reference |")
-    A("|----------|-----|-----------|")
+    add("## Unique DQC Values (our vs reference)\n")
+    add("| Variable | Our | Reference |")
+    add("|----------|-----|-----------|")
     for our_col, _ in pairs:
         st = stats.get(our_col)
         if not st:
             continue
         label = VAR_LABEL.get(our_col, our_col)
-        A(f"| `{label}` | {', '.join(st['our_vals'])} | {', '.join(st['ref_vals'])} |")
-    A("")
+        add(f"| `{label}` | {', '.join(st['our_vals'])} | {', '.join(st['ref_vals'])} |")
+    add("")
 
-    A("## Notes\n")
-    A("Divergence root causes follow the taxonomy established for CPA in "
-      "`data/DQC/report.md` (boundary NULL-LAG `5`, within-interval std-Alg2 cap, "
-      "cascade philosophy `992→552`, overcast high-diffuse, low-light guard). "
-      f"Per-row divergences: `divergences_{s['stem']}.csv`.\n")
+    add("## Notes\n")
+    add(
+        "Divergence root causes follow the taxonomy established for CPA in "
+        "`data/DQC/report.md` (boundary NULL-LAG `5`, within-interval std-Alg2 cap, "
+        "cascade philosophy `992→552`, overcast high-diffuse, low-light guard). "
+        f"Per-row divergences: `divergences_{s['stem']}.csv`.\n"
+    )
 
     os.makedirs(REPORTS_DIR, exist_ok=True)
     out = os.path.join(REPORTS_DIR, f"{s['stem']}_report.md")
@@ -354,65 +429,71 @@ def write_station_report(res):
     return out
 
 
-def write_general_report(results, skipped):
+def write_general_report(results: list[dict[str, Any]], skipped: list[tuple[str, str]]) -> str:
+    """Write the aggregate Markdown report; return its path."""
     os.makedirs(REPORTS_DIR, exist_ok=True)
     lines = []
-    A = lines.append
-    A("# General DQC Qualification Report\n")
-    A(f"Generated {datetime.now():%Y-%m-%d}. "
-      f"{len(results)} station-months qualified"
-      + (f"; {len(skipped)} skipped." if skipped else ".") + "\n")
+    add = lines.append
+    add("# General DQC Qualification Report\n")
+    add(
+        f"Generated {datetime.now():%Y-%m-%d}. "
+        f"{len(results)} station-months qualified"
+        + (f"; {len(skipped)} skipped." if skipped else ".")
+        + "\n"
+    )
 
     ed = [r for r in results if r["type"] == "ED"]
     wd = [r for r in results if r["type"] == "WD"]
 
     if ed:
-        A("## ED stations — match-% matrix (station × variable)\n")
-        A("| Station | Period | rows | " + " | ".join(VAR_LABEL[v] for v in ED_VARS) + " |")
-        A("|---------|--------|-----:|" + "|".join(["----:"] * len(ED_VARS)) + "|")
+        add("## ED stations — match-% matrix (station × variable)\n")
+        add("| Station | Period | rows | " + " | ".join(VAR_LABEL[v] for v in ED_VARS) + " |")
+        add("|---------|--------|-----:|" + "|".join(["----:"] * len(ED_VARS)) + "|")
         for r in ed:
             cells = [_fmt_pct(r["stats"].get(v, {}).get("pct", float("nan"))) for v in ED_VARS]
             cov = (100.0 * r["coverage"] / r["rows"]) if r["rows"] else 0
             per = f"{MONTHS[r['month']][:3]} {r['year']}"
             flag = " ⚠️" if cov < 50 else ""
-            A(f"| {r['acronym']}{flag} | {per} | {r['rows']:,} | " + " | ".join(cells) + " |")
-        A("")
+            add(f"| {r['acronym']}{flag} | {per} | {r['rows']:,} | " + " | ".join(cells) + " |")
+        add("")
 
     if wd:
-        A("## WD stations — match-% matrix (station × height/variable)\n")
+        add("## WD stations — match-% matrix (station × height/variable)\n")
         wd_vars = [f"{v}_{h}_dqc" for h in WD_HEIGHTS for v in ["ws", "wd", "tp"]]
-        A("| Station | Period | rows | " + " | ".join(VAR_LABEL[v] for v in wd_vars) + " |")
-        A("|---------|--------|-----:|" + "|".join(["----:"] * len(wd_vars)) + "|")
+        add("| Station | Period | rows | " + " | ".join(VAR_LABEL[v] for v in wd_vars) + " |")
+        add("|---------|--------|-----:|" + "|".join(["----:"] * len(wd_vars)) + "|")
         for r in wd:
             cells = [_fmt_pct(r["stats"].get(v, {}).get("pct", float("nan"))) for v in wd_vars]
             per = f"{MONTHS[r['month']][:3]} {r['year']}"
-            A(f"| {r['acronym']} | {per} | {r['rows']:,} | " + " | ".join(cells) + " |")
-        A("")
+            add(f"| {r['acronym']} | {per} | {r['rows']:,} | " + " | ".join(cells) + " |")
+        add("")
 
     # Aggregate divergence counts
-    A("## Aggregate divergences per variable (summed across stations)\n")
+    add("## Aggregate divergences per variable (summed across stations)\n")
     agg = {}
     for r in results:
         for v, st in r["stats"].items():
             agg[VAR_LABEL.get(v, v)] = agg.get(VAR_LABEL.get(v, v), 0) + int(st["patterns"].sum())
-    A("| Variable | Total divergences |")
-    A("|----------|------------------:|")
+    add("| Variable | Total divergences |")
+    add("|----------|------------------:|")
     for v, c in sorted(agg.items(), key=lambda kv: -kv[1]):
-        A(f"| `{v}` | {c:,} |")
-    A("")
+        add(f"| `{v}` | {c:,} |")
+    add("")
 
     if skipped:
-        A("## Skipped\n")
+        add("## Skipped\n")
         for name, why in skipped:
-            A(f"- `{name}` — {why}")
-        A("")
+            add(f"- `{name}` — {why}")
+        add("")
 
     # Data-quality caveats — flag stations where the raw numbers are not a fair
     # reflection of validator accuracy (missing channels, dead sensors, low coverage).
-    A("## Data-quality caveats\n")
-    A("These stations have input/reference issues that make some match rates "
-      "**not** a fair measure of validator accuracy — read them with the caveat, "
-      "not as regressions:\n")
+    add("## Data-quality caveats\n")
+    add(
+        "These stations have input/reference issues that make some match rates "
+        "**not** a fair measure of validator accuracy — read them with the caveat, "
+        "not as regressions:\n"
+    )
     any_flag = False
     for r in results:
         st = r["stats"]
@@ -426,34 +507,41 @@ def write_general_report(results, skipped):
         glo = st.get("glo_avg_dqc", {}).get("pct")
         dir_missing = st.get("dir_avg_dqc", {}).get("n", 1) == 0
         if glo is not None and glo == glo and glo < 60 and dir_missing:
-            flags.append(f"glo consistency degraded — no `dir` channel, so "
-                         f"`Sum = dif + dir·mu0` loses its direct-beam term (glo {glo:.0f}%)")
+            flags.append(
+                f"glo consistency degraded — no `dir` channel, so "
+                f"`Sum = dif + dir·mu0` loses its direct-beam term (glo {glo:.0f}%)"
+            )
         temp = st.get("temp_avg_dqc", {}).get("pct")
         rh = st.get("rh_avg_dqc", {}).get("pct")
         if temp is not None and temp == temp and temp < 5 and rh is not None and rh < 5:
-            flags.append("temp/rh not comparable — sentinel input (e.g. tp≈−50) "
-                         "and/or a legacy 4-digit DQC scheme for this era")
+            flags.append(
+                "temp/rh not comparable — sentinel input (e.g. tp≈−50) "
+                "and/or a legacy 4-digit DQC scheme for this era"
+            )
         if flags:
             any_flag = True
-            A(f"- **{r['acronym']} {MONTHS[r['month']][:3]} {r['year']}**: "
-              + "; ".join(flags))
+            add(f"- **{r['acronym']} {MONTHS[r['month']][:3]} {r['year']}**: " + "; ".join(flags))
     if not any_flag:
-        A("- (none)")
-    A("")
+        add("- (none)")
+    add("")
 
-    A("## Root causes\n")
-    A("Remaining divergences are classified by cause (R1–R13) in the closing "
-      "section of `reports/Analise_001_antes_depois_run12.pdf` and in "
-      "`reports/divergencias_motivos.csv`; the history is in `data/DQC/report.md` "
-      "(Runs 9–12). The main ones: glo Alg3 without dir (CGR, CBA, PMA: no Sum, we "
-      "write 5, INPE 9); dir/dif failed by INPE with no cause in the ED data; temp "
-      "and press Alg2 without 70% of readings in their window (file start and gaps: "
-      "we write 5, INPE 9); and INPE's temp Alg2, which the 1-minute input cannot "
-      "reproduce. Per-station detail in `reports/{STEM}_report.md`; per-row "
-      "divergences in `divergences_{STEM}.csv`.\n")
-    A("> **ws/wd (WD stations):** persistence is window-constancy (MAX − MIN over "
-      "the trailing window), evaluated only with ≥ 70% valid readings in the "
-      "window, as for temp and press.\n")
+    add("## Root causes\n")
+    add(
+        "Remaining divergences are classified by cause (R1–R13) in the closing "
+        "section of `reports/Analise_001_antes_depois_run12.pdf` and in "
+        "`reports/divergencias_motivos.csv`; the history is in `data/DQC/report.md` "
+        "(Runs 9–12). The main ones: glo Alg3 without dir (CGR, CBA, PMA: no Sum, we "
+        "write 5, INPE 9); dir/dif failed by INPE with no cause in the ED data; temp "
+        "and press Alg2 without 70% of readings in their window (file start and gaps: "
+        "we write 5, INPE 9); and INPE's temp Alg2, which the 1-minute input cannot "
+        "reproduce. Per-station detail in `reports/{STEM}_report.md`; per-row "
+        "divergences in `divergences_{STEM}.csv`.\n"
+    )
+    add(
+        "> **ws/wd (WD stations):** persistence is window-constancy (MAX − MIN over "
+        "the trailing window), evaluated only with ≥ 70% valid readings in the "
+        "window, as for temp and press.\n"
+    )
 
     out = os.path.join(REPORTS_DIR, "GENERAL_report.md")
     with open(out, "w") as f:
@@ -461,7 +549,8 @@ def write_general_report(results, skipped):
     return out
 
 
-def main():
+def main() -> None:
+    """Qualify every folder in data/DQC/stations/."""
     folders = sorted(glob.glob(os.path.join(STATIONS_DIR, "*")))
     folders = [f for f in folders if os.path.isdir(f)]
     results, skipped = [], []
@@ -482,10 +571,14 @@ def main():
         results.append(res)
         summary = "  ".join(
             f"{VAR_LABEL.get(v, v)}={_fmt_pct(res['stats'][v]['pct'])}"
-            for v, _ in res["pairs"] if v in res["stats"])
+            for v, _ in res["pairs"]
+            if v in res["stats"]
+        )
         print(f"   {summary}")
-        print(f"   {ndiv:,} divergent rows → {os.path.basename(dcsv)}; report → "
-              f"{os.path.basename(rep)}")
+        print(
+            f"   {ndiv:,} divergent rows → {os.path.basename(dcsv)}; report → "
+            f"{os.path.basename(rep)}"
+        )
 
     gen = write_general_report(results, skipped)
     print(f"\nGeneral report → {gen}")

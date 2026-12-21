@@ -3,7 +3,7 @@ Before/after deck for the DQC corrections — same slides as Analise_001.pdf.
 
 "Antes" is the validator as used for the original deck: legacy_validator_analise001.py
 (frozen snapshot) with its original bug reinserted (calc_mu0_azs returned the solar
-compass azimuth as `azs`). "Depois" is the current core/sondaValidator.py: azs = solar
+compass azimuth as `azs`). "Depois" is the current core/sonda_validator.py: azs = solar
 zenith, INPE flag convention (5 after the first failure), dir Alg3 as documented
 (±50 W/m², Run 10), gap-aware temp Alg2/Alg3 (Run 11) and the 70% coverage rule
 for temp and press Alg2 (Run 12) — see data/DQC/report.md.
@@ -27,39 +27,49 @@ every folder in data/DQC/stations/ (always recomputed, --cache does not apply).
 Run (needs the analysis extra: matplotlib + pymupdf):
     uv run --extra analysis python data/DQC/build_antes_depois.py [--cache DIR]
 """
-import io
-import os
-import sys
-import pickle
-import contextlib
 
+import os
+import pickle
+import sys
+from typing import Any
+
+import matplotlib
 import numpy as np
 import pandas as pd
-import matplotlib
+import pymupdf
+from astral import Observer, sun
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt                          # noqa: E402
+import matplotlib.pyplot as plt
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 sys.path.insert(0, SCRIPT_DIR)
 sys.path.insert(0, PROJECT_DIR)
 
-import batch_qualify as B                                # noqa: E402
-import compare_dqc as C                                  # noqa: E402
-from analyze_divergences import solar_zenith             # noqa: E402
+import batch_qualify as bq  # noqa: E402
+import compare_dqc as cdqc  # noqa: E402
+import legacy_validator_analise001 as legacy  # noqa: E402
+from analyze_divergences import solar_zenith  # noqa: E402
 
 ORIG_PDF = os.path.join(SCRIPT_DIR, "reports", "Analise_001.pdf")
 OUT_PDF = os.path.join(SCRIPT_DIR, "reports", "Analise_001_antes_depois_run12.pdf")
 FIG_DIR = os.path.join(SCRIPT_DIR, "reports", "antes_depois_run12")
 
 STATIONS = ["BRB1801ED", "ORN1512ED", "CGR1512ED", "PMA1512ED"]
-STATION_PAGES = {"BRB1801ED": range(11, 18), "ORN1512ED": range(19, 26),
-                 "CGR1512ED": range(27, 34), "PMA1512ED": range(35, 42)}   # 0-based
+STATION_PAGES = {
+    "BRB1801ED": range(11, 18),
+    "ORN1512ED": range(19, 26),
+    "CGR1512ED": range(27, 34),
+    "PMA1512ED": range(35, 42),
+}  # 0-based
 VARS = ["dif_avg", "dir_avg", "glo_avg", "lw_avg", "press_avg", "rh_avg", "temp_avg"]
 SOLAR = ["glo_avg", "dir_avg", "dif_avg"]
 DIGITS = ["0", "2", "5", "9"]
-S0, UA = 1367.0, 0.983          # as drawn in the original (Sa = S0/UA² ≈ 1414.7)
-SA = S0 / UA ** 2
+S0, UA = 1367.0, 0.983  # as drawn in the original (Sa = S0/UA² ≈ 1414.7)
+SA = S0 / UA**2
 MISSING = ["nan", "<NA>", "None"]
 SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -67,9 +77,8 @@ PAIR_ORDER = ["glo_avg", "dir_avg", "dif_avg", "lw_avg", "temp_avg", "rh_avg", "
 
 
 # ── data ─────────────────────────────────────────────────────────────────────────
-def _azimuth_bug(timestamp, lat, lon):
+def _azimuth_bug(timestamp: pd.Timestamp | str, lat: float, lon: float) -> tuple[float, float]:
     """calc_mu0_azs as it was before the fix: mu0 from elevation, azs = azimuth."""
-    from astral import Observer, sun
     if isinstance(timestamp, str):
         timestamp = pd.to_datetime(timestamp)
     obs = Observer(latitude=lat, longitude=lon)
@@ -78,21 +87,24 @@ def _azimuth_bug(timestamp, lat, lon):
     return mu0, sun.azimuth(obs, timestamp)
 
 
-def qualify(stem, mode, cache=None):
+def qualify(stem: str, mode: str, cache: str | None = None) -> dict[str, Any]:
+    """Validate one station-month with the old ("before") or current validator."""
     path = cache and os.path.join(cache, f"{stem}_{mode}.pkl")
     if path and os.path.exists(path):
         with open(path, "rb") as f:
             return pickle.load(f)
-    current = C.SolarimetricValidator, C.MeteoValidator
+    current = cdqc.SolarimetricValidator, cdqc.MeteoValidator
     if mode == "before":
-        import legacy_validator_analise001 as L
-        legacy_sv = type("LegacySolar", (L.SolarimetricValidator,),
-                         {"calc_mu0_azs": staticmethod(_azimuth_bug)})
-        C.SolarimetricValidator, C.MeteoValidator = legacy_sv, L.MeteoValidator
+        legacy_sv = type(
+            "LegacySolar",
+            (legacy.SolarimetricValidator,),
+            {"calc_mu0_azs": staticmethod(_azimuth_bug)},
+        )
+        cdqc.SolarimetricValidator, cdqc.MeteoValidator = legacy_sv, legacy.MeteoValidator
     try:
-        res = B.qualify_station(os.path.join(B.STATIONS_DIR, stem))
+        res = bq.qualify_station(os.path.join(bq.STATIONS_DIR, stem))
     finally:
-        C.SolarimetricValidator, C.MeteoValidator = current
+        cdqc.SolarimetricValidator, cdqc.MeteoValidator = current
     res = {k: res[k] for k in ("stem", "acronym", "year", "month", "merged", "pairs")}
     if path:
         with open(path, "wb") as f:
@@ -100,61 +112,65 @@ def qualify(stem, mode, cache=None):
     return res
 
 
-def codes(m, var):
-    oc, rc = B._resolve_cols(m, f"{var}_dqc", f"{var}_dqc")
+def codes(m: pd.DataFrame, var: str) -> tuple[pd.Series, pd.Series] | tuple[None, None]:
+    """Return our codes and the reference codes of a variable."""
+    oc, rc = bq._resolve_cols(m, f"{var}_dqc", f"{var}_dqc")
     if oc not in m.columns or rc not in m.columns:
         return None, None
     return m[oc].astype(str), m[rc].astype(str)
 
 
-def population(res):
+def population(res: dict[str, Any]) -> pd.DataFrame:
     """Every row where at least one variable has a reference code."""
     m = res["merged"]
     mask = pd.Series(False, index=m.index)
     for our_col, ref_col in res["pairs"]:
-        oc, rc = B._resolve_cols(m, our_col, ref_col)
+        oc, rc = bq._resolve_cols(m, our_col, ref_col)
         if rc in m.columns:
             mask |= ~m[rc].astype(str).isin(MISSING)
     return m[mask].copy()
 
 
-def diverges(o, r):
-    """Reference present and our code differs."""
+def diverges(o: pd.Series, r: pd.Series) -> pd.Series:
+    """Tell where the reference is present and our code differs."""
     return ~r.isin(MISSING) & (o != r)
 
 
-def pad4(s):
+def pad4(s: str) -> str:
+    """Pad a code to 4 digits: '599' → '0599'."""
     return s.rjust(4, "0") if s.isdigit() else s
 
 
-def digit_frame(sub, var, alg):
+def digit_frame(sub: pd.DataFrame, var: str, alg: int) -> pd.DataFrame:
     """(ref digit, our digit) of Alg k for rows where both codes exist."""
     o, r = codes(sub, var)
     if o is None:
         return pd.DataFrame(columns=["ref", "our"])
     ok = ~o.isin(MISSING) & ~r.isin(MISSING)
-    return pd.DataFrame({"ref": r[ok].map(lambda s: pad4(s)[-alg]),
-                         "our": o[ok].map(lambda s: pad4(s)[-alg])})
+    return pd.DataFrame(
+        {"ref": r[ok].map(lambda s: pad4(s)[-alg]), "our": o[ok].map(lambda s: pad4(s)[-alg])}
+    )
 
 
-def zenith(sub, acronym):
-    st = pd.read_csv(C.STATIONS_CSV)
+def zenith(sub: pd.DataFrame, acronym: str) -> np.ndarray:
+    """Return the solar zenith angle of each row (degrees)."""
+    st = pd.read_csv(cdqc.STATIONS_CSV)
     row = st[st["station"].str.upper() == acronym].iloc[0]
-    return solar_zenith(pd.to_datetime(sub["ts"]), float(row["latitude"]),
-                        float(row["longitude"]))
+    return solar_zenith(pd.to_datetime(sub["ts"]), float(row["latitude"]), float(row["longitude"]))
 
 
 # ── station figures (one per original image) ─────────────────────────────────────
-def _fig(w_px, h_px, dpi):
+def _fig(w_px: int, h_px: int, dpi: int) -> Figure:
     return plt.figure(figsize=(w_px / dpi, h_px / dpi), dpi=dpi)
 
 
-def _save(fig, path, dpi):
+def _save(fig: Figure, path: str, dpi: int) -> None:
     fig.savefig(path, dpi=dpi)
     plt.close(fig)
 
 
-def fig_bar(sub, path):
+def fig_bar(sub: pd.DataFrame, path: str) -> None:
+    """Plot the divergent records per variable."""
     vs, cnt, den = [], [], []
     for v in VARS:
         o, r = codes(sub, v)
@@ -166,9 +182,15 @@ def fig_bar(sub, path):
     ax = fig.add_subplot()
     bars = ax.bar(vs, cnt, color="#d62728")
     for b, c, n in zip(bars, cnt, den):
-        ax.text(b.get_x() + b.get_width() / 2, b.get_height(),
-                f"{c}\n({100 * c / n if n else 0:.1f}%)", ha="center", va="bottom", fontsize=8)
-    ax.set_ylim(0, max(max(cnt) * 1.15, 1))   # room for the labels over the bars
+        ax.text(
+            b.get_x() + b.get_width() / 2,
+            b.get_height(),
+            f"{c}\n({100 * c / n if n else 0:.1f}%)",
+            ha="center",
+            va="bottom",
+            fontsize=8,
+        )
+    ax.set_ylim(0, max(max(cnt) * 1.15, 1))  # room for the labels over the bars
     ax.set_ylabel("registros com código diferente")
     ax.set_title("Divergências ref x our por variável")
     plt.setp(ax.get_xticklabels(), rotation=30, ha="right")
@@ -176,18 +198,31 @@ def fig_bar(sub, path):
     _save(fig, path, 130)
 
 
-def fig_matrix(sub, var, path):
+def fig_matrix(sub: pd.DataFrame, var: str, path: str) -> None:
+    """Plot the digit confusion of one variable, per algorithm."""
     fig, axes = plt.subplots(1, 4, figsize=(1950 / 130, 494 / 130), dpi=130)
     for a, ax in zip((1, 2, 3, 4), axes):
         d = digit_frame(sub, var, a)
-        m = (pd.crosstab(d["ref"], d["our"]).reindex(index=DIGITS, columns=DIGITS, fill_value=0)
-             .values if len(d) else np.zeros((4, 4), dtype=int))
+        m = (
+            pd.crosstab(d["ref"], d["our"])
+            .reindex(index=DIGITS, columns=DIGITS, fill_value=0)
+            .values
+            if len(d)
+            else np.zeros((4, 4), dtype=int)
+        )
         lg = np.log10(m + 1)
         vmax = max(lg.max(), 1e-9)
         ax.imshow(lg, cmap="Blues", vmin=0, vmax=vmax, aspect="auto")
         for (i, j), v in np.ndenumerate(m):
-            ax.text(j, i, str(v), ha="center", va="center", fontsize=8,
-                    color="white" if lg[i, j] > vmax / 2 else "black")
+            ax.text(
+                j,
+                i,
+                str(v),
+                ha="center",
+                va="center",
+                fontsize=8,
+                color="white" if lg[i, j] > vmax / 2 else "black",
+            )
         ax.set_xticks(range(4), DIGITS, rotation=45, ha="right")
         ax.set_yticks(range(4), DIGITS)
         ax.set_xlabel("our")
@@ -198,7 +233,8 @@ def fig_matrix(sub, var, path):
     _save(fig, path, 130)
 
 
-def fig_mcnemar(sub, path):
+def fig_mcnemar(sub: pd.DataFrame, path: str) -> None:
+    """Plot the direction of the divergences per algorithm."""
     b = {a: [] for a in (1, 2, 3, 4)}
     c = {a: [] for a in (1, 2, 3, 4)}
     for v in VARS:
@@ -220,7 +256,8 @@ def fig_mcnemar(sub, path):
     _save(fig, path, 128)
 
 
-def fig_transitions(sub, path, top=15):
+def fig_transitions(sub: pd.DataFrame, path: str, top: int = 15) -> None:
+    """Plot the most frequent code transitions."""
     parts = []
     for v in PAIR_ORDER:
         o, r = codes(sub, v)
@@ -238,7 +275,8 @@ def fig_transitions(sub, path, top=15):
     _save(fig, path, 130)
 
 
-def fig_hour(sub, path):
+def fig_hour(sub: pd.DataFrame, path: str) -> None:
+    """Plot the divergences per UTC hour and variable."""
     mat = pd.DataFrame(0, index=VARS, columns=range(24))
     hours = pd.to_datetime(sub["ts"]).dt.hour
     for v in VARS:
@@ -258,13 +296,16 @@ def fig_hour(sub, path):
     _save(fig, path, 130)
 
 
-def fig_azs(sub, acronym, path):
+def fig_azs(sub: pd.DataFrame, acronym: str, path: str) -> None:
+    """Plot the measured values against the zenith angle, with the Alg1/Alg2 limits."""
     z = pd.Series(zenith(sub, acronym), index=sub.index)
     zg = np.linspace(0, 90, 361)
     mg = np.cos(np.radians(zg))
-    lim = {"glo_avg": (SA * 1.5 * mg ** 1.2 + 100, SA * 1.2 * mg ** 1.2 + 50),
-           "dir_avg": (np.full_like(mg, SA), SA * 0.95 * mg ** 0.2 + 10),
-           "dif_avg": (SA * 0.95 * mg ** 1.2 + 50, SA * 0.75 * mg ** 1.2 + 30)}
+    lim = {
+        "glo_avg": (SA * 1.5 * mg**1.2 + 100, SA * 1.2 * mg**1.2 + 50),
+        "dir_avg": (np.full_like(mg, SA), SA * 0.95 * mg**0.2 + 10),
+        "dif_avg": (SA * 0.95 * mg**1.2 + 50, SA * 0.75 * mg**1.2 + 30),
+    }
     fig, axes = plt.subplots(1, 3, figsize=(16, 4.5), dpi=128)
     for v, ax in zip(SOLAR, axes):
         o, r = codes(sub, v)
@@ -284,7 +325,8 @@ def fig_azs(sub, acronym, path):
     _save(fig, path, 128)
 
 
-def fig_time(sub, path):
+def fig_time(sub: pd.DataFrame, path: str) -> None:
+    """Plot the divergences per day and variable."""
     ts = pd.to_datetime(sub["ts"])
     fig = _fig(1560, 520, 130)
     ax = fig.add_subplot()
@@ -302,35 +344,45 @@ def fig_time(sub, path):
 
 
 # ── BRB intro figures (slides 4–10) ──────────────────────────────────────────────
-def categories(sub, alg):
+def categories(sub: pd.DataFrame, alg: int) -> pd.Series:
     """Igual / X (glo) / Y (dir) / Z (dif) / M (two) / P (three) on the Alg k digit."""
     flags = {}
     for v in SOLAR:
         o, r = codes(sub, v)
         ok = ~o.isin(MISSING) & ~r.isin(MISSING)
-        flags[v] = ok & (o.map(lambda s: pad4(s)[-alg] if len(pad4(s)) >= alg else "0")
-                         != r.map(lambda s: pad4(s)[-alg] if len(pad4(s)) >= alg else "0"))
+        flags[v] = ok & (
+            o.map(lambda s: pad4(s)[-alg] if len(pad4(s)) >= alg else "0")
+            != r.map(lambda s: pad4(s)[-alg] if len(pad4(s)) >= alg else "0")
+        )
     n = flags["glo_avg"].astype(int) + flags["dir_avg"] + flags["dif_avg"]
-    cat = np.select([n == 0, n == 3, n == 2, flags["glo_avg"], flags["dir_avg"]],
-                    ["Igual", "P", "M", "X", "Y"], "Z")
+    cat = np.select(
+        [n == 0, n == 3, n == 2, flags["glo_avg"], flags["dir_avg"]],
+        ["Igual", "P", "M", "X", "Y"],
+        "Z",
+    )
     return pd.Series(cat, index=sub.index)
 
 
-def fig_consistency(sub, stem, path):
+def fig_consistency(sub: pd.DataFrame, stem: str, path: str) -> None:
+    """Plot dir + dif against glo, by which variables diverge."""
     cat = categories(sub, 1)
     ok = sub[SOLAR].notna().all(axis=1)
     x, y, cat = sub.loc[ok, "glo_avg"], (sub["dir_avg"] + sub["dif_avg"])[ok], cat[ok]
-    groups = [("X", "X – Global divergente", "C1"), ("Y", "Y – Direta divergente", "C2"),
-              ("Z", "Z – Difusa divergente", "C3"), ("M", "M – Duas variáveis divergentes", "C4"),
-              ("P", "P – Todas as variáveis divergentes", "C5")]
+    groups = [
+        ("X", "X – Global divergente", "C1"),
+        ("Y", "Y – Direta divergente", "C2"),
+        ("Z", "Z – Difusa divergente", "C3"),
+        ("M", "M – Duas variáveis divergentes", "C4"),
+        ("P", "P – Todas as variáveis divergentes", "C5"),
+    ]
     fig, axes = plt.subplots(2, 4, figsize=(2048 / 96, 1010 / 96), dpi=96)
     axes = axes.ravel()
 
-    def one_to_one(ax):
+    def one_to_one(ax: Axes) -> None:
         ax.plot([0, 1500], [0, 1500], "--", color="C0", lw=1.2, label="1:1")
         ax.plot([0, 1500], [0, 1500], "--", color="C2", lw=1.2, alpha=0.5)
 
-    def style(ax, title):
+    def style(ax: Axes, title: str) -> None:
         ax.set_title(title, fontsize=10)
         ax.set_xlabel(r"$GHI_{avg}$ (W m$^{-2}$)")
         ax.set_ylabel(r"$DIR_{avg} + DIF_{avg}$ (W m$^{-2}$)")
@@ -359,7 +411,8 @@ def fig_consistency(sub, stem, path):
     _save(fig, path, 96)
 
 
-def fig_levels(sub, path):
+def fig_levels(sub: pd.DataFrame, path: str) -> None:
+    """Plot the divergences per quality level and variable."""
     data = {v: [] for v in SOLAR}
     for q in range(1, 6):
         for v in SOLAR:
@@ -380,7 +433,8 @@ def fig_levels(sub, path):
     _save(fig, path, 200)
 
 
-def fig_digit_transitions(sub, path):
+def fig_digit_transitions(sub: pd.DataFrame, path: str) -> None:
+    """Plot the digit transitions (our → ref) per variable."""
     trans = [f"{a}→{b}" for a in DIGITS for b in DIGITS if a != b]
     data = {}
     for v in SOLAR:
@@ -431,38 +485,38 @@ _TAB20 = plt.get_cmap("tab20").colors
 REASON_COLORS = dict(zip(REASONS, _TAB20[::2] + _TAB20[1::2]))
 REASON_TEXT = {
     "R1": "CGR e PMA não têm dir no mês: sem Sum = dir·μ0 + dif o nosso Alg3 da glo fica 5; "
-          "o INPE grava 9, embora a tabela diga que o teste não é possível com Sum < 50.",
+    "o INPE grava 9, embora a tabela diga que o teste não é possível com Sum < 50.",
     "R2": "Com Sum ≤ 50 W/m² o nosso Alg3 da glo dá 5, como a tabela. O INPE também dá 5 "
-          "na maioria (BRB 1.190, ORN 5.522), mas 9 em 585 e 86 registros: sem regra.",
+    "na maioria (BRB 1.190, ORN 5.522), mas 9 em 585 e 86 registros: sem regra.",
     "R3": "Quando a dir reprova, o INPE grava 5 na glo em BRB e 9 em CAI e CPA, no mesmo "
-          "mês (dez/2018). Testado e descartado: acertava 153 e errava 190.",
+    "mês (dez/2018). Testado e descartado: acertava 153 e errava 190.",
     "R4": "De dia, dir e dif dentro de todos os limites e fechando glo ≈ dir·μ0 + dif, mas "
-          "o INPE grava 552. O Alg1 da dir inclui o estado do rastreador solar, que não "
-          "está nos dados: casos em casos_nosso999_ref552.csv.",
+    "o INPE grava 552. O Alg1 da dir inclui o estado do rastreador solar, que não "
+    "está nos dados: casos em casos_nosso999_ref552.csv.",
     "R5": "Diferença residual da regra documentada |glo − dif − dir·μ0| > 50 W/m² "
-          "(divergências do fechamento: 721 → 46 nas 6 estações com dir).",
+    "(divergências do fechamento: 721 → 46 nas 6 estações com dir).",
     "R6": "Corrigido: o Alg1 da dir reprova abaixo de −4 W/m² (tabela); entre −4 e −2 só "
-          "o Alg2 reprova (529).",
+    "o Alg2 reprova (529).",
     "R7": "Corrigido: Sa = S0/UA² com S0 = 1367 e a distância Terra–Sol do dia (era 1361 "
-          "fixo, 4% mais apertado em dezembro). Restam casos na fronteira, nos dois "
-          "sentidos, e nos pisos −2/−4 (< vs ≤).",
+    "fixo, 4% mais apertado em dezembro). Restam casos na fronteira, nos dois "
+    "sentidos, e nos pisos −2/−4 (< vs ≤).",
     "R8": "Valor repetido em minutos seguidos (std = 0): o INPE reprova no Alg1. A entrada "
-          "ED não traz desvio padrão (o estudo usa std = 1).",
+    "ED não traz desvio padrão (o estudo usa std = 1).",
     "R9": "Alg3 exige 3 h de leituras válidas na janela de 12 h e Alg2 70% de leituras "
-          "válidas na hora anterior (Run 12); sem isso, 5. Restam as primeiras 3 h de cada arquivo "
-          "mensal (o INPE grava 9). Em produção, com a série contínua, só lacunas longas.",
+    "válidas na hora anterior (Run 12); sem isso, 5. Restam as primeiras 3 h de cada arquivo "
+    "mensal (o INPE grava 9). Em produção, com a série contínua, só lacunas longas.",
     "R10": "O INPE reprova a temp no Alg2 em trechos diurnos sem salto de 5 °C nem pico; "
-           "critério não reproduzível com a entrada de 1 min.",
+    "critério não reproduzível com a entrada de 1 min.",
     "R11": "Bloco único (CGR 15/12, PMA 04/12) com |Δ3h| ≤ 3 hPa reprovado pelo INPE no Alg2.",
     "R12": "Corrigido: rh = 0% reprova no Alg1, como no INPE.",
     "R13": "Decisão de 26/11: o Alg2 da press só roda com ≥ 70% de leituras válidas nas "
-           "3 h anteriores; sem isso, 5. O INPE grava 9: início de cada arquivo (126 min) "
-           "e lacunas.",
+    "3 h anteriores; sem isso, 5. O INPE grava 9: início de cada arquivo (126 min) "
+    "e lacunas.",
     "R0": "Padrões isolados (lw, glo 529→999, dif 999→599, press 529→099 etc.).",
 }
 
 
-def reason(var, our, ref, dir_null, ref_dir):
+def reason(var: str, our: str, ref: str, dir_null: bool, ref_dir: str) -> str:
     """Cause of one divergent cell (codes as 3-char strings)."""
     p = (our, ref)
     if var == "glo_avg":
@@ -500,7 +554,7 @@ def reason(var, our, ref, dir_null, ref_dir):
     return "R0"
 
 
-def divergence_table(stem, sub):
+def divergence_table(stem: str, sub: pd.DataFrame) -> pd.DataFrame:
     """One row per divergent cell: stem, var, our, ref, reason + context."""
     rows = []
     for v in VARS:
@@ -510,8 +564,9 @@ def divergence_table(stem, sub):
         d = diverges(o, r)
         if not d.any():
             continue
-        t = pd.DataFrame({"stem": stem, "var": v, "our": o[d], "ref": r[d],
-                          "ts": pd.to_datetime(sub["ts"][d])})
+        t = pd.DataFrame(
+            {"stem": stem, "var": v, "our": o[d], "ref": r[d], "ts": pd.to_datetime(sub["ts"][d])}
+        )
         dn = sub["dir_avg"].isna()[d] if "dir_avg" in sub else pd.Series(True, index=t.index)
         rd = sub["dir_avg_dqc_ref"].astype(str)[d]
         t["reason"] = [reason(v, a, b, n, x) for a, b, n, x in zip(t.our, t.ref, dn, rd)]
@@ -519,7 +574,7 @@ def divergence_table(stem, sub):
     return pd.concat(rows) if rows else pd.DataFrame()
 
 
-def section_tables(cache):
+def section_tables(cache: str | None) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
     """(divergent cells of every station, per-station subsets with zenith) — DEPOIS."""
     cells, subs = [], {}
     for stem in STATIONS:
@@ -532,7 +587,7 @@ def section_tables(cache):
     return pd.concat(cells, ignore_index=True), subs
 
 
-def fig_sec_reasons(cells, path):
+def fig_sec_reasons(cells: pd.DataFrame, path: str) -> None:
     """Divergences per cause (log scale), coloured by what can be done about it."""
     n = cells.groupby("reason").size().reindex(list(REASONS)[::-1], fill_value=0)
     acts = list(dict.fromkeys(a for _, a in REASONS.values()))
@@ -541,21 +596,31 @@ def fig_sec_reasons(cells, path):
     ax = fig.add_subplot()
     ax.barh(n.index, n.values, color=[acol[REASONS[k][1]] for k in n.index])
     for y, tot in enumerate(n.values):
-        ax.text(max(tot, 1) * 1.08, y, f"{int(tot):,}".replace(",", ".") if tot else "0",
-                va="center", fontsize=8)
+        ax.text(
+            max(tot, 1) * 1.08,
+            y,
+            f"{int(tot):,}".replace(",", ".") if tot else "0",
+            va="center",
+            fontsize=8,
+        )
     ax.set_yticks(range(len(n)), [f"{k}  {REASONS[k][0]}" for k in n.index], fontsize=8)
     ax.set_xscale("log")
     ax.set_xlim(1, n.max() * 4)
     ax.set_xlabel("registros divergentes, 4 estações (escala log)")
     ax.set_title("Divergências restantes por motivo (DEPOIS)")
-    ax.legend(handles=[plt.Rectangle((0, 0), 1, 1, color=acol[a]) for a in acts], labels=acts,
-              title="Ação", loc="lower right", fontsize=8)
+    ax.legend(
+        handles=[plt.Rectangle((0, 0), 1, 1, color=acol[a]) for a in acts],
+        labels=acts,
+        title="Ação",
+        loc="lower right",
+        fontsize=8,
+    )
     ax.grid(axis="x", alpha=0.3)
     fig.tight_layout()
     _save(fig, path, 160)
 
 
-def fig_sec_by_var(cells, path):
+def fig_sec_by_var(cells: pd.DataFrame, path: str) -> None:
     """Composition of each variable's divergences by cause (100% stacked)."""
     n = cells.groupby(["var", "reason"]).size().unstack(fill_value=0)
     n = n.reindex(columns=[k for k in REASONS if k in n.columns])
@@ -579,7 +644,7 @@ def fig_sec_by_var(cells, path):
     _save(fig, path, 160)
 
 
-def fig_sec_glo(cells, subs, path):
+def fig_sec_glo(cells: pd.DataFrame, subs: dict[str, pd.DataFrame], path: str) -> None:
     """R1/R2/R3: when glo Alg3 diverges (hour of day) and how bright it is."""
     g = cells[cells.reason.isin(["R1", "R2", "R3"])].copy()
     glo = pd.concat([subs[s].set_index("ts")["glo_avg"].rename(s) for s in STATIONS], axis=1)
@@ -587,10 +652,22 @@ def fig_sec_glo(cells, subs, path):
     fig, (a1, a2) = plt.subplots(1, 2, figsize=(1560 / 160, 780 / 160), dpi=160)
     for k in ["R1", "R2", "R3"]:
         x = g[g.reason == k]
-        a1.hist(x.ts.dt.hour, bins=np.arange(25) - 0.5, histtype="step", lw=1.6,
-                color=REASON_COLORS[k], label=f"{k} (n={len(x):,})".replace(",", "."))
-        a2.hist(x.glo.clip(-10, 1400), bins=np.arange(-10, 1410, 25), histtype="step",
-                lw=1.6, color=REASON_COLORS[k], label=k)
+        a1.hist(
+            x.ts.dt.hour,
+            bins=np.arange(25) - 0.5,
+            histtype="step",
+            lw=1.6,
+            color=REASON_COLORS[k],
+            label=f"{k} (n={len(x):,})".replace(",", "."),
+        )
+        a2.hist(
+            x.glo.clip(-10, 1400),
+            bins=np.arange(-10, 1410, 25),
+            histtype="step",
+            lw=1.6,
+            color=REASON_COLORS[k],
+            label=k,
+        )
     a1.set_yscale("log")
     a1.set_xlabel("hora (UTC)")
     a1.set_ylabel("registros")
@@ -605,7 +682,7 @@ def fig_sec_glo(cells, subs, path):
     _save(fig, path, 160)
 
 
-def fig_sec_closure(cells, subs, path):
+def fig_sec_closure(cells: pd.DataFrame, subs: dict[str, pd.DataFrame], path: str) -> None:
     """R4: dir/dif flagged by INPE are physically consistent (glo ≈ dir·μ0 + dif)."""
     fig, axes = plt.subplots(1, 2, figsize=(1560 / 160, 780 / 160), dpi=160)
     for ax, stem in zip(axes, ["BRB1801ED", "ORN1512ED"]):
@@ -616,8 +693,9 @@ def fig_sec_closure(cells, subs, path):
         flag = cells[(cells.stem == stem) & (cells.reason == "R4")].ts.unique()
         ax.scatter(s["glo_avg"][day], est[day], s=2, c="#bbbbbb", label="demais registros")
         f = s.index.isin(flag) & day
-        ax.scatter(s["glo_avg"][f], est[f], s=5, c="#d62728",
-                   label=f"INPE 552, nós 999 (n={f.sum()})")
+        ax.scatter(
+            s["glo_avg"][f], est[f], s=5, c="#d62728", label=f"INPE 552, nós 999 (n={f.sum()})"
+        )
         lim = [0, 1500]
         ax.plot(lim, lim, "k-", lw=0.8)
         ax.plot(lim, [v + 50 for v in lim], "k--", lw=0.6)
@@ -632,29 +710,36 @@ def fig_sec_closure(cells, subs, path):
     _save(fig, path, 160)
 
 
-def fig_sec_dif(subs, path):
+def fig_sec_dif(subs: dict[str, pd.DataFrame], path: str) -> None:
     """R7: CGR dif against its Alg2 upper limit with Sa = S0/UA² (as now validated)."""
     s = subs["CGR1512ED"]
     mu0 = np.cos(np.radians(s["zen"])).clip(lower=0)
     doy = s["ts"].dt.dayofyear
     sa = 1367 / (1 - 0.01672 * np.cos(np.radians(0.9856 * (doy - 4)))) ** 2
-    x = (s["dif_avg"] / (sa * 0.75 * mu0 ** 1.2 + 30))[s["glo_avg"] > 50]
+    x = (s["dif_avg"] / (sa * 0.75 * mu0**1.2 + 30))[s["glo_avg"] > 50]
     o = s["dif_avg_dqc_our"].astype(str)[x.index]
     r = s["dif_avg_dqc_ref"].astype(str)[x.index]
     fig = _fig(1560, 780, 160)
     ax = fig.add_subplot()
     bins = np.arange(0.5, 1.4, 0.01)
-    for lab, m, c in [("nós e INPE aprovam", (o == "999") & (r == "999"), "#bbbbbb"),
-                      ("nós e INPE 529", (o == "529") & (r == "529"), "#1f77b4"),
-                      ("só nós reprovamos", o.isin(["529", "552"]) & (r == "999"), "#d62728"),
-                      ("só o INPE reprova", (o == "999") & r.isin(["529", "552"]), "#ff7f0e")]:
-        ax.hist(x[m].clip(0.5, 1.39), bins=bins, histtype="stepfilled", alpha=0.7, color=c,
-                label=f"{lab} (n={int(m.sum()):,})".replace(",", "."))
+    for lab, m, c in [
+        ("nós e INPE aprovam", (o == "999") & (r == "999"), "#bbbbbb"),
+        ("nós e INPE 529", (o == "529") & (r == "529"), "#1f77b4"),
+        ("só nós reprovamos", o.isin(["529", "552"]) & (r == "999"), "#d62728"),
+        ("só o INPE reprova", (o == "999") & r.isin(["529", "552"]), "#ff7f0e"),
+    ]:
+        ax.hist(
+            x[m].clip(0.5, 1.39),
+            bins=bins,
+            histtype="stepfilled",
+            alpha=0.7,
+            color=c,
+            label=f"{lab} (n={int(m.sum()):,})".replace(",", "."),
+        )
     ax.axvline(1, color="k", ls="--", lw=0.8)
     ax.text(1.005, ax.get_ylim()[1] * 0.5, f"limite Alg2\n(Sa ≈ {sa.mean():.0f})", fontsize=7)
     ax.set_yscale("log")
-    ax.set_xlabel("dif_avg / limite Alg2 (Sa·0,75·μ0^1,2 + 30, Sa = 1367/UA²); "
-                  "≤ 0,5 agrupados")
+    ax.set_xlabel("dif_avg / limite Alg2 (Sa·0,75·μ0^1,2 + 30, Sa = 1367/UA²); ≤ 0,5 agrupados")
     ax.set_ylabel("registros (glo > 50)")
     ax.set_title("CGR1512ED: dif no limite do Alg2 depois da correção do Sa")
     ax.legend(fontsize=8)
@@ -662,7 +747,7 @@ def fig_sec_dif(subs, path):
     _save(fig, path, 160)
 
 
-def fig_sec_temp(cells, subs, path):
+def fig_sec_temp(cells: pd.DataFrame, subs: dict[str, pd.DataFrame], path: str) -> None:
     """R9: hours since the start of the monthly file; R10: hour of day."""
     t = cells[cells.reason.isin(["R9", "R10"])].copy()
     t0 = {s: subs[s]["ts"].min() for s in STATIONS}
@@ -678,8 +763,14 @@ def fig_sec_temp(cells, subs, path):
     for stem, col in zip(STATIONS, plt.get_cmap("tab10").colors):
         h = r10[r10.stem == stem].ts.dt.hour
         if len(h):
-            a2.hist(h, bins=np.arange(25) - 0.5, histtype="step", lw=1.6, color=col,
-                    label=f"{stem} (n={len(h)})")
+            a2.hist(
+                h,
+                bins=np.arange(25) - 0.5,
+                histtype="step",
+                lw=1.6,
+                color=col,
+                label=f"{stem} (n={len(h)})",
+            )
     a2.set_xlabel("hora (UTC)")
     a2.set_title("R10 temp: INPE 529, nós 999")
     a2.legend(fontsize=7)
@@ -687,29 +778,48 @@ def fig_sec_temp(cells, subs, path):
     _save(fig, path, 160)
 
 
-def section_figures(cache):
+def section_figures(cache: str | None) -> tuple[pd.DataFrame, list[str]]:
+    """Draw the closing section; return the divergent cells and the figure paths."""
     out = os.path.join(FIG_DIR, "motivos")
     os.makedirs(out, exist_ok=True)
     cells, subs = section_tables(cache)
-    p = lambda name: os.path.join(out, f"{name}.png")   # noqa: E731
+
+    def p(name: str) -> str:
+        return os.path.join(out, f"{name}.png")
+
     fig_sec_reasons(cells, p("01_por_motivo"))
     fig_sec_by_var(cells, p("02_por_variavel"))
     fig_sec_glo(cells, subs, p("03_glo_alg3"))
     fig_sec_closure(cells, subs, p("04_fechamento_dir_dif"))
     fig_sec_dif(subs, p("05_dif_limite"))
     fig_sec_temp(cells, subs, p("06_temp"))
-    (cells.groupby(["reason", "var", "our", "ref", "stem"]).size().rename("n").reset_index()
-     .assign(motivo=lambda d: d.reason.map(lambda k: REASONS[k][0]),
-             acao=lambda d: d.reason.map(lambda k: REASONS[k][1]))
-     .to_csv(SEC_CSV, index=False))
-    figs = [p("01_por_motivo"), p("02_por_variavel"), p("03_glo_alg3"),
-            p("04_fechamento_dir_dif"), p("05_dif_limite"), p("06_temp")]
+    (
+        cells.groupby(["reason", "var", "our", "ref", "stem"])
+        .size()
+        .rename("n")
+        .reset_index()
+        .assign(
+            motivo=lambda d: d.reason.map(lambda k: REASONS[k][0]),
+            acao=lambda d: d.reason.map(lambda k: REASONS[k][1]),
+        )
+        .to_csv(SEC_CSV, index=False)
+    )
+    figs = [
+        p("01_por_motivo"),
+        p("02_por_variavel"),
+        p("03_glo_alg3"),
+        p("04_fechamento_dir_dif"),
+        p("05_dif_limite"),
+        p("06_temp"),
+    ]
     return cells, figs
 
 
 # ── orchestration ────────────────────────────────────────────────────────────────
-def build_figures(mode, cache):
-    """Writes FIG_DIR/{mode}/... and returns {(page_index, slot): png path}."""
+def build_figures(
+    mode: str, cache: str | None
+) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    """Write FIG_DIR/{mode}/...; return the png paths and the counts per station."""
     out = os.path.join(FIG_DIR, mode)
     os.makedirs(out, exist_ok=True)
     figs, summary = {}, {}
@@ -717,7 +827,10 @@ def build_figures(mode, cache):
         res = qualify(stem, mode, cache)
         sub = population(res)
         acr = res["acronym"]
-        p = lambda name: os.path.join(out, f"{stem}_{name}.png")   # noqa: E731
+
+        def p(name: str, stem: str = stem) -> str:
+            return os.path.join(out, f"{stem}_{name}.png")
+
         fig_bar(sub, p("01_por_variavel"))
         for v in SOLAR:
             fig_matrix(sub, v, p(f"02_matriz_{v}"))
@@ -726,35 +839,53 @@ def build_figures(mode, cache):
         fig_hour(sub, p("05_hora"))
         fig_azs(sub, acr, p("06_azs"))
         fig_time(sub, p("07_tempo"))
-        figs[stem] = {"bar": p("01_por_variavel"), "mcnemar": p("03_mcnemar"),
-                      "trans": p("04_transicoes"), "hour": p("05_hora"), "azs": p("06_azs"),
-                      "time": p("07_tempo"),
-                      "matrix": [p(f"02_matriz_{v}") for v in SOLAR]}
-        summary[stem] = {"n": len(sub), **{v: int((lambda o, r: diverges(o, r).sum() if o is not None
-                                                   else 0)(*codes(sub, v))) for v in VARS}}
+        figs[stem] = {
+            "bar": p("01_por_variavel"),
+            "mcnemar": p("03_mcnemar"),
+            "trans": p("04_transicoes"),
+            "hour": p("05_hora"),
+            "azs": p("06_azs"),
+            "time": p("07_tempo"),
+            "matrix": [p(f"02_matriz_{v}") for v in SOLAR],
+        }
+        summary[stem] = {
+            "n": len(sub),
+            **{
+                v: int((lambda o, r: diverges(o, r).sum() if o is not None else 0)(*codes(sub, v)))
+                for v in VARS
+            },
+        }
         if stem == "BRB1801ED":
             fig_consistency(sub, stem, p("intro_consistencia"))
             fig_levels(sub, p("intro_niveis"))
             fig_digit_transitions(sub, p("intro_transicoes_digito"))
-            figs["intro"] = {"consist": p("intro_consistencia"), "levels": p("intro_niveis"),
-                             "digit": p("intro_transicoes_digito")}
+            figs["intro"] = {
+                "consist": p("intro_consistencia"),
+                "levels": p("intro_niveis"),
+                "digit": p("intro_transicoes_digito"),
+            }
         print(f"  {mode} {stem}: n={len(sub)}", flush=True)
     return figs, summary
 
 
-def image_slots(doc):
+def image_slots(doc: pymupdf.Document) -> dict[int, list[tuple[int, Any]]]:
     """{page_index: [(xref, png key)]} for every replaceable image of the original."""
-    import pymupdf
-    kind = {(1040, 520): "bar", (1950, 494): "matrix", (2048, 512): "mcnemar",
-            (1040, 650): "trans", (2048, 576): "azs"}
-    slots = {3: [(37, "consist")], 6: [(62, "levels")],
-             7: [(69, "digit")], 8: [(69, "digit")]}
+    kind = {
+        (1040, 520): "bar",
+        (1950, 494): "matrix",
+        (2048, 512): "mcnemar",
+        (1040, 650): "trans",
+        (2048, 576): "azs",
+    }
+    slots = {3: [(37, "consist")], 6: [(62, "levels")], 7: [(69, "digit")], 8: [(69, "digit")]}
     for stem, pages in STATION_PAGES.items():
         seen_1560 = 0
         for pi in pages:
             infos = doc[pi].get_image_info(xrefs=True)
-            mats = sorted((i for i in infos if (i["width"], i["height"]) == (1950, 494)),
-                          key=lambda i: i["bbox"][1])
+            mats = sorted(
+                (i for i in infos if (i["width"], i["height"]) == (1950, 494)),
+                key=lambda i: i["bbox"][1],
+            )
             for i in infos:
                 wh = (i["width"], i["height"])
                 if wh == (1560, 520):
@@ -767,45 +898,54 @@ def image_slots(doc):
                 else:
                     continue
                 slots.setdefault(pi, []).append((i["xref"], (stem, key)))
-    del pymupdf
     return slots
 
 
-def tag(page, text, in_banner):
-    import pymupdf
+def tag(page: pymupdf.Page, text: str, in_banner: bool) -> None:
+    """Stamp ANTES or DEPOIS on a slide."""
     r = pymupdf.Rect(140, 376, 203, 395) if in_banner else pymupdf.Rect(640, 378, 714, 397)
     fill = (0.45, 0.45, 0.45) if text == "ANTES" else (0.18, 0.49, 0.2)
     page.draw_rect(r, color=fill, fill=fill, radius=0.25)
     w = pymupdf.get_text_length(text, fontname="hebo", fontsize=9)
-    page.insert_text((r.x0 + (r.width - w) / 2, r.y1 - 6), text, fontname="hebo",
-                     fontsize=9, color=(1, 1, 1))
+    page.insert_text(
+        (r.x0 + (r.width - w) / 2, r.y1 - 6), text, fontname="hebo", fontsize=9, color=(1, 1, 1)
+    )
 
 
-def summary_page(out, before, after):
+def summary_page(
+    out: pymupdf.Document, before: dict[str, dict[str, int]], after: dict[str, dict[str, int]]
+) -> None:
     """One extra slide, in the deck's style, describing the correction."""
-    import pymupdf
     page = out.new_page(width=720, height=405)
-    page.draw_rect(pymupdf.Rect(30, 20, 690, 52), color=(0.4, 0.4, 0.4),
-                   fill=(0.643, 0.761, 0.957), width=0.6)
+    page.draw_rect(
+        pymupdf.Rect(30, 20, 690, 52), color=(0.4, 0.4, 0.4), fill=(0.643, 0.761, 0.957), width=0.6
+    )
     page.insert_font(fontname="dv", fontfile=SANS)
     page.insert_font(fontname="dvb", fontfile=SANS_B)
-    page.insert_textbox(pymupdf.Rect(30, 28, 690, 56), "Antes × Depois das correções",
-                        fontname="dvb", fontsize=16, align=pymupdf.TEXT_ALIGN_CENTER)
-    txt = ("1. AZS passa a ser o ângulo zenital solar (era o azimute), nos testes do Alg3 de "
-           "glo e dif.  2. Convenção do INPE: após o primeiro algoritmo reprovado, os "
-           "seguintes são 5 (não avaliado): falha no Alg1 → 552, no Alg2 → 529, rh 009 → 552 "
-           "(antes 222, 229 e 002).  3. Alg3 da dir como na documentação: reprova se "
-           "|glo − dif − dir·μ0| > 50 W/m² (antes > 10% de glo); à noite é 5 "
-           "quando glo ou dif < −2, senão 9.  4. Alg2 da press sem 3 h de histórico → 9 "
-           "(estava 5).  5. Sa = S0/UA² com S0 = 1367 e a distância Terra–Sol do dia "
-           "(era 1361 fixo); Alg1 da dir reprova abaixo de −4 (era −2); rh = 0 reprova.  "
-           "6. temp: Alg2 compara com a última leitura válida na hora anterior (|Δ| ≥ 5 °C; "
-           "antes pico contra as duas vizinhas); Alg3 avaliado com ≥ 3 h de leituras na "
-           "janela de 12 h.  "
-           "Cada slide de análise aparece duas vezes, "
-           "ANTES e DEPOIS, ambos recalculados sobre todos os registros com código de "
-           "referência (o original usava só os registros divergentes). Uma variável só "
-           "diverge onde tem referência; percentuais sobre os registros com referência.")
+    page.insert_textbox(
+        pymupdf.Rect(30, 28, 690, 56),
+        "Antes × Depois das correções",
+        fontname="dvb",
+        fontsize=16,
+        align=pymupdf.TEXT_ALIGN_CENTER,
+    )
+    txt = (
+        "1. AZS passa a ser o ângulo zenital solar (era o azimute), nos testes do Alg3 de "
+        "glo e dif.  2. Convenção do INPE: após o primeiro algoritmo reprovado, os "
+        "seguintes são 5 (não avaliado): falha no Alg1 → 552, no Alg2 → 529, rh 009 → 552 "
+        "(antes 222, 229 e 002).  3. Alg3 da dir como na documentação: reprova se "
+        "|glo − dif − dir·μ0| > 50 W/m² (antes > 10% de glo); à noite é 5 "
+        "quando glo ou dif < −2, senão 9.  4. Alg2 da press sem 3 h de histórico → 9 "
+        "(estava 5).  5. Sa = S0/UA² com S0 = 1367 e a distância Terra–Sol do dia "
+        "(era 1361 fixo); Alg1 da dir reprova abaixo de −4 (era −2); rh = 0 reprova.  "
+        "6. temp: Alg2 compara com a última leitura válida na hora anterior (|Δ| ≥ 5 °C; "
+        "antes pico contra as duas vizinhas); Alg3 avaliado com ≥ 3 h de leituras na "
+        "janela de 12 h.  "
+        "Cada slide de análise aparece duas vezes, "
+        "ANTES e DEPOIS, ambos recalculados sobre todos os registros com código de "
+        "referência (o original usava só os registros divergentes). Uma variável só "
+        "diverge onde tem referência; percentuais sobre os registros com referência."
+    )
     rc = page.insert_textbox(pymupdf.Rect(36, 58, 684, 148), txt, fontname="dv", fontsize=7.6)
     assert rc >= 0, f"summary text overflows by {-rc:.0f} pt"
     hdr = ["Estação", "registros"] + [v.replace("_avg", "") for v in VARS]
@@ -819,59 +959,95 @@ def summary_page(out, before, after):
         x = x0
         for w, cell in zip(widths, row):
             rect = pymupdf.Rect(x, y0 + ri * rh, x + w, y0 + (ri + 1) * rh)
-            page.draw_rect(rect, color=(0.75, 0.75, 0.75), width=0.5,
-                           fill=(0.643, 0.761, 0.957) if ri == 0 else None)
-            page.insert_textbox(rect + (2, 6, -2, 0), cell, fontname="dvb" if ri == 0 else "dv",
-                                fontsize=7.5, align=pymupdf.TEXT_ALIGN_CENTER)
+            page.draw_rect(
+                rect,
+                color=(0.75, 0.75, 0.75),
+                width=0.5,
+                fill=(0.643, 0.761, 0.957) if ri == 0 else None,
+            )
+            page.insert_textbox(
+                rect + (2, 6, -2, 0),
+                cell,
+                fontname="dvb" if ri == 0 else "dv",
+                fontsize=7.5,
+                align=pymupdf.TEXT_ALIGN_CENTER,
+            )
             x += w
-    page.insert_textbox(pymupdf.Rect(36, y0 + len(rows) * rh + 8, 684, 380),
-                        "Registros com código diferente entre ref e our (antes → depois), "
-                        "com referência presente para a variável.",
-                        fontname="dv", fontsize=8, color=(0.3, 0.3, 0.3))
+    page.insert_textbox(
+        pymupdf.Rect(36, y0 + len(rows) * rh + 8, 684, 380),
+        "Registros com código diferente entre ref e our (antes → depois), "
+        "com referência presente para a variável.",
+        fontname="dv",
+        fontsize=8,
+        color=(0.3, 0.3, 0.3),
+    )
 
 
 # Console screenshots of the original (slides 5 and 10): left out of the deck.
 CONSOLE_PAGES = {4, 9}
 
 
-def _title_page(out, title):
-    import pymupdf
+def _title_page(out: pymupdf.Document, title: str) -> pymupdf.Page:
     page = out.new_page(width=720, height=405)
-    page.draw_rect(pymupdf.Rect(30, 20, 690, 52), color=(0.4, 0.4, 0.4),
-                   fill=(0.643, 0.761, 0.957), width=0.6)
+    page.draw_rect(
+        pymupdf.Rect(30, 20, 690, 52), color=(0.4, 0.4, 0.4), fill=(0.643, 0.761, 0.957), width=0.6
+    )
     page.insert_font(fontname="dv", fontfile=SANS)
     page.insert_font(fontname="dvb", fontfile=SANS_B)
-    page.insert_textbox(pymupdf.Rect(30, 28, 690, 56), title,
-                        fontname="dvb", fontsize=16, align=pymupdf.TEXT_ALIGN_CENTER)
+    page.insert_textbox(
+        pymupdf.Rect(30, 28, 690, 56),
+        title,
+        fontname="dvb",
+        fontsize=16,
+        align=pymupdf.TEXT_ALIGN_CENTER,
+    )
     return page
 
 
-def _banner_page(out, png, label):
-    """Same layout as the station slides: full-width figure + blue label bottom-left."""
-    import pymupdf
+def _banner_page(out: pymupdf.Document, png: str, label: str) -> None:
+    """Add a slide like the station ones: full-width figure + blue label bottom-left."""
     page = out.new_page(width=720, height=405)
     page.insert_image(pymupdf.Rect(12, 12, 707.8, 359.9), filename=png)
-    page.draw_rect(pymupdf.Rect(0, 371.9, 207.1, 399.0), color=None,
-                   fill=(0.643, 0.761, 0.957))
+    page.draw_rect(pymupdf.Rect(0, 371.9, 207.1, 399.0), color=None, fill=(0.643, 0.761, 0.957))
     page.insert_font(fontname="dvb", fontfile=SANS_B)
     page.insert_text((6.75, 391), label, fontname="dvb", fontsize=12)
 
 
-def section_pages(out, cells, figs):
-    """Closing section: blank separator, table, reasons, then one figure per slide."""
-    import pymupdf
+def section_pages(out: pymupdf.Document, cells: pd.DataFrame, figs: list[str]) -> None:
+    """Add the closing section: blank separator, table, reasons, then one figure per slide."""
     out.new_page(width=720, height=405)
     page = _title_page(out, f"{SEC_TITLE} (DEPOIS)")
-    n = cells.groupby(["reason", "stem"]).size().unstack(fill_value=0).reindex(
-        index=list(REASONS), columns=STATIONS, fill_value=0)
+    n = (
+        cells.groupby(["reason", "stem"])
+        .size()
+        .unstack(fill_value=0)
+        .reindex(index=list(REASONS), columns=STATIONS, fill_value=0)
+    )
     pats = cells.groupby("reason")["var"].agg(
-        lambda vs: ", ".join(sorted({v.replace("_avg", "") for v in vs})))
+        lambda vs: ", ".join(sorted({v.replace("_avg", "") for v in vs}))
+    )
     hdr = ["", "Motivo", "var"] + [st[:3] for st in STATIONS] + ["total", "ação"]
-    rows = [hdr] + [[k, REASONS[k][0], pats.get(k, ""),
-                     *[f"{n.at[k, st]:,}".replace(",", ".") for st in STATIONS],
-                     f"{n.loc[k].sum():,}".replace(",", "."), REASONS[k][1]] for k in n.index]
-    rows.append(["", "Total", "", *[f"{n[st].sum():,}".replace(",", ".") for st in STATIONS],
-                 f"{n.values.sum():,}".replace(",", "."), ""])
+    rows = [hdr] + [
+        [
+            k,
+            REASONS[k][0],
+            pats.get(k, ""),
+            *[f"{n.at[k, st]:,}".replace(",", ".") for st in STATIONS],
+            f"{n.loc[k].sum():,}".replace(",", "."),
+            REASONS[k][1],
+        ]
+        for k in n.index
+    ]
+    rows.append(
+        [
+            "",
+            "Total",
+            "",
+            *[f"{n[st].sum():,}".replace(",", ".") for st in STATIONS],
+            f"{n.values.sum():,}".replace(",", "."),
+            "",
+        ]
+    )
     widths = [22, 238, 50, 46, 46, 46, 46, 50, 104]
     x0, y0, rh = 36, 62, 19
     for ri, row in enumerate(rows):
@@ -879,23 +1055,34 @@ def section_pages(out, cells, figs):
         bold = ri == 0 or ri == len(rows) - 1
         for ci, (w, cell) in enumerate(zip(widths, row)):
             rect = pymupdf.Rect(x, y0 + ri * rh, x + w, y0 + (ri + 1) * rh)
-            page.draw_rect(rect, color=(0.75, 0.75, 0.75), width=0.5,
-                           fill=(0.643, 0.761, 0.957) if ri == 0 else None)
-            page.insert_textbox(rect + (3, 6, -2, 0), cell, fontname="dvb" if bold else "dv",
-                                fontsize=6.8, align=pymupdf.TEXT_ALIGN_LEFT if ci == 1
-                                else pymupdf.TEXT_ALIGN_CENTER)
+            page.draw_rect(
+                rect,
+                color=(0.75, 0.75, 0.75),
+                width=0.5,
+                fill=(0.643, 0.761, 0.957) if ri == 0 else None,
+            )
+            page.insert_textbox(
+                rect + (3, 6, -2, 0),
+                cell,
+                fontname="dvb" if bold else "dv",
+                fontsize=6.8,
+                align=pymupdf.TEXT_ALIGN_LEFT if ci == 1 else pymupdf.TEXT_ALIGN_CENTER,
+            )
             x += w
-    page.insert_textbox(pymupdf.Rect(36, y0 + len(rows) * rh + 4, 684, 400),
-                        "Registros com código diferente entre ref e our depois das correções, "
-                        "com referência presente para a variável. Lista por padrão em "
-                        "reports/divergencias_motivos.csv.",
-                        fontname="dv", fontsize=7.5, color=(0.3, 0.3, 0.3))
+    page.insert_textbox(
+        pymupdf.Rect(36, y0 + len(rows) * rh + 4, 684, 400),
+        "Registros com código diferente entre ref e our depois das correções, "
+        "com referência presente para a variável. Lista por padrão em "
+        "reports/divergencias_motivos.csv.",
+        fontname="dv",
+        fontsize=7.5,
+        color=(0.3, 0.3, 0.3),
+    )
     page = _title_page(out, "Motivos")
     y = 62
     for k, txt in REASON_TEXT.items():
         page.insert_textbox(pymupdf.Rect(36, y, 80, y + 26), k, fontname="dvb", fontsize=7.5)
-        page.insert_textbox(pymupdf.Rect(66, y, 684, y + 26), txt, fontname="dv",
-                            fontsize=7.5)
+        page.insert_textbox(pymupdf.Rect(66, y, 684, y + 26), txt, fontname="dv", fontsize=7.5)
         y += 23 if len(txt) > 150 else 22 if len(txt) > 0 else 0
     for png in figs:
         _banner_page(out, png, SEC_TITLE)
@@ -907,31 +1094,40 @@ def section_pages(out, cells, figs):
 PMA_FROM_BRB = {37: (13, "mcnemar"), 38: (14, "trans")}
 
 
-def clean_pma_page(src, src_pi, png):
+def clean_pma_page(src: pymupdf.Document, src_pi: int, png: str) -> pymupdf.Document:
     """One-page doc: Brasília slide src_pi with its chart swapped for png."""
-    import pymupdf
     tmp = pymupdf.open()
-    tmp.insert_pdf(src, from_page=src_pi, to_page=src_pi)   # own copies of the objects
+    tmp.insert_pdf(src, from_page=src_pi, to_page=src_pi)  # own copies of the objects
     page = tmp[0]
-    chart = max(page.get_image_info(xrefs=True),
-                key=lambda i: i["bbox"][1] >= 0 and i["bbox"][0] >= 0
-                and pymupdf.Rect(i["bbox"]).get_area())
+    chart = max(
+        page.get_image_info(xrefs=True),
+        key=lambda i: (
+            i["bbox"][1] >= 0 and i["bbox"][0] >= 0 and pymupdf.Rect(i["bbox"]).get_area()
+        ),
+    )
     page.replace_image(chart["xref"], filename=png)
     for r in page.search_for("Brasília - DF"):
         page.add_redact_annot(r + (-1, -1, 1, 1), fill=(0.643, 0.761, 0.957))
-    page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE,
-                          graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+    page.apply_redactions(
+        images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE
+    )
     page.insert_font(fontname="dvb", fontfile=SANS_B)
     page.insert_text((6.75, 392.5), "Palmas - TO", fontname="dvb", fontsize=12.5)
     return tmp
 
 
-def assemble(figs_b, figs_a, sum_b, sum_a, sec=None):
-    import pymupdf
+def assemble(
+    figs_b: dict[str, Any],
+    figs_a: dict[str, Any],
+    sum_b: dict[str, dict[str, int]],
+    sum_a: dict[str, dict[str, int]],
+    sec: tuple[pd.DataFrame, list[str]] | None = None,
+) -> tuple[str, int]:
+    """Build the deck from the original PDF; return its path and page count."""
     orig = pymupdf.open(ORIG_PDF)
     slots = image_slots(orig)
 
-    def with_figs(figs):
+    def with_figs(figs: dict[str, Any]) -> pymupdf.Document:
         doc = pymupdf.open(ORIG_PDF)
         done = set()
         for pi, items in slots.items():
@@ -974,7 +1170,8 @@ def assemble(figs_b, figs_a, sum_b, sum_a, sec=None):
     return OUT_PDF, out.page_count
 
 
-def main():
+def main() -> None:
+    """Build the deck, then refresh the per-station reports and divergences."""
     args = sys.argv[1:]
     cache = args[args.index("--cache") + 1] if "--cache" in args else None
     figs_b, sum_b = build_figures("before", cache)
@@ -986,7 +1183,7 @@ def main():
     # Refresh per-row divergences (divergences_{STEM}.csv) and per-station reports
     # for every station folder with the current validator, so they never lag the deck.
     print("\nAtualizando divergences_{STEM}.csv (batch_qualify)...")
-    B.main()
+    bq.main()
 
 
 if __name__ == "__main__":

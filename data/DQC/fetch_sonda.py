@@ -1,8 +1,6 @@
-"""
-SONDA data fetcher
-==================
-Downloads and extracts monthly SONDA solarimetric archives from the INPE/CPTEC
-data tree. Each monthly archive is a `.7z` that bundles BOTH the raw ED csv and
+r"""Download and extract monthly SONDA archives from the INPE/CPTEC data tree.
+
+Each monthly archive is a `.7z` that bundles BOTH the raw ED csv and
 its quality-controlled `_DQC` csv:
 
     {STATION}{YY}{MM}ED.csv        raw solarimetric/meteo data (validator input)
@@ -20,16 +18,19 @@ without fetching.
 Examples (from project root):
     python data/DQC/fetch_sonda.py --station CPA --year 2018 --months 8
     python data/DQC/fetch_sonda.py --station CPA --year 2018 --months 8-12
-    python data/DQC/fetch_sonda.py --station CPA --year 2018 --months all \\
+    python data/DQC/fetch_sonda.py --station CPA --year 2018 --months all \
         --base-url https://my-mirror/sonda/ambientais
 """
+
 import argparse
 import os
 import sys
 import tempfile
+from collections.abc import Iterable
+from typing import Any
 
-import requests
 import py7zr
+import requests
 
 # Historical CPTEC path. Kept as the default so the URL pattern is documented in
 # one place; override with --base-url / SONDA_BASE_URL for a live source.
@@ -39,14 +40,14 @@ DEFAULT_BASE_URL = os.environ.get(
 )
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_OUT = SCRIPT_DIR          # data/DQC/
+DEFAULT_OUT = SCRIPT_DIR  # data/DQC/
 
-TIMEOUT = 60                      # seconds per request
-CHUNK = 1 << 16                   # 64 KiB streaming chunks
+TIMEOUT = 60  # seconds per request
+CHUNK = 1 << 16  # 64 KiB streaming chunks
 
 
 # ── month parsing ──────────────────────────────────────────────────────────────
-def parse_months(spec):
+def parse_months(spec: str) -> list[int]:
     """'8' -> [8]; '8,10,12' -> [8,10,12]; '8-12' -> [8..12]; 'all' -> [1..12]."""
     spec = spec.strip().lower()
     if spec == "all":
@@ -62,25 +63,28 @@ def parse_months(spec):
     bad = [m for m in months if not 1 <= m <= 12]
     if bad:
         raise ValueError(f"month out of range 1..12: {bad}")
-    return sorted(dict.fromkeys(months))   # dedup, keep order
+    return sorted(dict.fromkeys(months))  # dedup, keep order
 
 
 # ── URL / filename helpers ─────────────────────────────────────────────────────
-def archive_name(station, year, month):
+def archive_name(station: str, year: int, month: int) -> str:
+    """Return the .7z name of one station-month."""
     return f"{station}{year % 100:02d}{month:02d}ED.7z"
 
 
-def build_url(base_url, station, year, month):
+def build_url(base_url: str, station: str, year: int, month: int) -> str:
+    """Return the download URL of one station-month."""
     return f"{base_url.rstrip('/')}/{station}/{year}/{archive_name(station, year, month)}"
 
 
-def expected_csvs(station, year, month):
+def expected_csvs(station: str, year: int, month: int) -> tuple[str, str]:
+    """Return the names of the ED csv and of its _DQC reference."""
     stem = f"{station}{year % 100:02d}{month:02d}ED"
     return f"{stem}.csv", f"{stem}_DQC.csv"
 
 
 # ── download + extract ─────────────────────────────────────────────────────────
-def extract_7z(archive_path, out_dir):
+def extract_7z(archive_path: str, out_dir: str) -> list[str]:
     """Extract all members of `archive_path` into `out_dir` (flattened).
 
     Returns the list of top-level basenames written.
@@ -109,8 +113,17 @@ def extract_7z(archive_path, out_dir):
     return written
 
 
-def fetch_month(station, year, month, base_url, out_dir,
-                force=False, keep_archive=False, dry_run=False, session=None):
+def fetch_month(
+    station: str,
+    year: int,
+    month: int,
+    base_url: str,
+    out_dir: str,
+    force: bool = False,
+    keep_archive: bool = False,
+    dry_run: bool = False,
+    session: requests.Session | None = None,
+) -> dict[str, Any]:
     """Fetch + extract one month. Returns a status dict."""
     url = build_url(base_url, station, year, month)
     ed_csv, dqc_csv = expected_csvs(station, year, month)
@@ -122,12 +135,15 @@ def fetch_month(station, year, month, base_url, out_dir,
         return {"tag": tag, "url": url, "status": "dry-run"}
 
     if not force and os.path.exists(ed_path) and os.path.exists(dqc_path):
-        return {"tag": tag, "url": url, "status": "skip (already present)",
-                "files": [ed_csv, dqc_csv]}
+        return {
+            "tag": tag,
+            "url": url,
+            "status": "skip (already present)",
+            "files": [ed_csv, dqc_csv],
+        }
 
     os.makedirs(out_dir, exist_ok=True)
-    tmp = tempfile.NamedTemporaryFile(suffix=".7z", delete=False,
-                                      dir=out_dir).name
+    tmp = tempfile.NamedTemporaryFile(suffix=".7z", delete=False, dir=out_dir).name
     get = (session or requests).get
     try:
         with get(url, stream=True, timeout=TIMEOUT) as r:
@@ -145,9 +161,8 @@ def fetch_month(station, year, month, base_url, out_dir,
     except requests.HTTPError as e:
         code = e.response.status_code if e.response is not None else "?"
         return {"tag": tag, "url": url, "status": f"HTTP {code}", "error": str(e)}
-    except Exception as e:                       # network, archive, etc.
-        return {"tag": tag, "url": url, "status": "error",
-                "error": f"{type(e).__name__}: {e}"}
+    except Exception as e:  # network, archive, etc.
+        return {"tag": tag, "url": url, "status": "error", "error": f"{type(e).__name__}: {e}"}
     finally:
         if keep_archive:
             os.replace(tmp, os.path.join(out_dir, archive_name(station, year, month)))
@@ -164,15 +179,27 @@ def fetch_month(station, year, month, base_url, out_dir,
         status = "partial (ED only — no _DQC in archive)"
     else:
         status = f"extracted but expected csv missing (got: {written})"
-    return {"tag": tag, "url": url, "status": status,
-            "files": [n for n, ok in [(ed_csv, have_ed), (dqc_csv, have_dqc)] if ok]}
+    return {
+        "tag": tag,
+        "url": url,
+        "status": status,
+        "files": [n for n, ok in [(ed_csv, have_ed), (dqc_csv, have_dqc)] if ok],
+    }
 
 
-def download_station(station, years, base_url=DEFAULT_BASE_URL,
-                     out_root=None, months="all",
-                     force=False, keep_archive=False, dry_run=False):
-    """Download all months for a station into ``out_root/{STEM}/``, one folder
-    per station-month (STEM = {STATION}{YY}{MM}ED, e.g. BRB1801ED) — the layout
+def download_station(
+    station: str,
+    years: int | Iterable[int],
+    base_url: str = DEFAULT_BASE_URL,
+    out_root: str | None = None,
+    months: str = "all",
+    force: bool = False,
+    keep_archive: bool = False,
+    dry_run: bool = False,
+) -> list[dict[str, Any]]:
+    """Download all months for a station into ``out_root/{STEM}/``.
+
+    One folder per station-month (STEM = {STATION}{YY}{MM}ED, e.g. BRB1801ED) — the layout
     batch_qualify.py, analyze_divergences.py and build_antes_depois.py read.
 
     Reuses a single HTTP session across every request so the underlying TCP
@@ -207,9 +234,17 @@ def download_station(station, years, base_url=DEFAULT_BASE_URL,
         for year in years:
             for month in month_list:
                 out_dir = os.path.join(out_root, f"{station}{year % 100:02d}{month:02d}ED")
-                r = fetch_month(station, year, month, base_url, out_dir,
-                                force=force, keep_archive=keep_archive,
-                                dry_run=dry_run, session=session)
+                r = fetch_month(
+                    station,
+                    year,
+                    month,
+                    base_url,
+                    out_dir,
+                    force=force,
+                    keep_archive=keep_archive,
+                    dry_run=dry_run,
+                    session=session,
+                )
                 print(f"  {r['tag']:<14} {r['status']}")
                 if "error" in r:
                     print(f"               {r['url']}\n               {r['error']}")
@@ -219,14 +254,19 @@ def download_station(station, years, base_url=DEFAULT_BASE_URL,
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────────────
-def main(argv=None):
+def main(argv: list[str] | None = None) -> int:
+    """Run the command line; return the exit status."""
     p = argparse.ArgumentParser(description="Download + extract SONDA monthly ED/DQC archives.")
     p.add_argument("--station", required=True, help="station acronym, e.g. CPA")
     p.add_argument("--year", type=int, required=True, help="4-digit year, e.g. 2018")
-    p.add_argument("--months", default="all",
-                   help="month spec: '8', '8,10', '8-12', or 'all' (default)")
-    p.add_argument("--base-url", default=DEFAULT_BASE_URL,
-                   help=f"data tree base (default env SONDA_BASE_URL or {DEFAULT_BASE_URL})")
+    p.add_argument(
+        "--months", default="all", help="month spec: '8', '8,10', '8-12', or 'all' (default)"
+    )
+    p.add_argument(
+        "--base-url",
+        default=DEFAULT_BASE_URL,
+        help=f"data tree base (default env SONDA_BASE_URL or {DEFAULT_BASE_URL})",
+    )
     p.add_argument("--out", default=DEFAULT_OUT, help=f"output dir (default {DEFAULT_OUT})")
     p.add_argument("--force", action="store_true", help="re-download even if csvs exist")
     p.add_argument("--keep-archive", action="store_true", help="keep the .7z after extract")
@@ -244,9 +284,16 @@ def main(argv=None):
     print(f"Output:   {args.out}\n")
 
     results = [
-        fetch_month(station, args.year, m, args.base_url, args.out,
-                    force=args.force, keep_archive=args.keep_archive,
-                    dry_run=args.dry_run)
+        fetch_month(
+            station,
+            args.year,
+            m,
+            args.base_url,
+            args.out,
+            force=args.force,
+            keep_archive=args.keep_archive,
+            dry_run=args.dry_run,
+        )
         for m in months
     ]
 
